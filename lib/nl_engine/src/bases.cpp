@@ -562,6 +562,18 @@ static const nl_param_def AURORA_PARAMS[] = {
   {"speed", "Pace", 1, 100, 1, "", 30},
 };
 
+// value_noise() blends two random values, so it bunches around 0.5. Its
+// 1/16 quantiles (measured over 400k samples), to flatten it back to an even
+// 0..1 so every color in Aurora's list shows about equally often.
+static const float NOISE_Q[17] = {
+  0.0f, 0.1153f, 0.1840f, 0.2442f, 0.2993f, 0.3518f, 0.4027f, 0.4518f, 0.5009f,
+  0.5498f, 0.5990f, 0.6490f, 0.7011f, 0.7563f, 0.8154f, 0.8854f, 1.0f};
+static float noise_even(float v) {
+  int k = 0;
+  while (k < 15 && v >= NOISE_Q[k + 1]) k++;
+  return ((float)k + clampf((v - NOISE_Q[k]) / (NOISE_Q[k + 1] - NOISE_Q[k]), 0.0f, 1.0f)) / 16.0f;
+}
+
 static void aurora_frame(Program &p, Col *a) {
   Col C[NL_MAX_COLORS];
   int nc;
@@ -581,7 +593,11 @@ static void aurora_frame(Program &p, Col *a) {
     int64_t iq = (int64_t)i * Q16;
     float b = minf(1.0f, powf_(value_noise(iq * 6 / 100 + t1) *
                                value_noise(iq * 17 / 100 - t2 + 50 * Q16), 1.2f) * 1.8f);
-    a[i] = scale(ramp(C, nc, value_noise(iq * 3 / 100 + t3 + 100 * Q16)), b);
+    // An even band per color: the first and last colors get a full band,
+    // not the half a plain ramp gives the ends.
+    float h = noise_even(value_noise(iq * 3 / 100 + t3 + 100 * Q16));
+    h = clampf((h * (float)nc - 0.5f) / (float)(nc - 1), 0.0f, 1.0f);
+    a[i] = scale(ramp(C, nc, h), b);
   }
 }
 

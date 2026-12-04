@@ -96,6 +96,8 @@ static const Vector VECTORS[] = {
      nl_config_defaults(&c, NL_BASE_BINARY_CLOCK); colors(c, 3); }, -7 * 3600},
   {"aurora_nocolor_100", 100, T_2026, 30, 250, 0, 0, [](nl_config &c) {
      nl_config_defaults(&c, NL_BASE_AURORA); }},
+  {"aurora_4colors_100", 100, T_2026, 30, 250, 0, 0, [](nl_config &c) {
+     nl_config_defaults(&c, NL_BASE_AURORA); colors(c, 4); }},
   {"candles_spaced_100", 100, T_2026, 30, 250, 0, 0, [](nl_config &c) {
      nl_config_defaults(&c, NL_BASE_CANDLES); c.params[0] = 4; c.params[2] = 20; }},
   {"candles_warmth_20_36", 36, T_2026, 30, 250, 0, 0, [](nl_config &c) {

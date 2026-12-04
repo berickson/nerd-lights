@@ -17,7 +17,8 @@ stack_fire_300 96c06c81
 ghost_twice_100 c2007763
 color_modes_100 4f302ddb
 binary_clock_tz_36 d3c46d1f
-aurora_nocolor_100 c67d1793
+aurora_nocolor_100 50f33379
+aurora_4colors_100 01526368
 candles_spaced_100 209bcda1
 candles_warmth_20_36 9f9a814f
 pong_5px 7565b3f3
@@ -52,7 +53,7 @@ base_automaton_36 d08d9867
 base_hourglass_36 0a3ff7fe
 base_binary_clock_36 8f9c789f
 base_lava_lamp_36 5234ee99
-base_aurora_36 40a59c82
+base_aurora_36 c8832913
 base_gradient_36 48191b54
 base_chase_36 5dc7ea5c
 base_flicker_36 d1293e53
