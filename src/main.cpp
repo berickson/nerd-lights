@@ -232,8 +232,45 @@ struct PerfCounters {
   uint32_t limit_us = 0;       // current-limit pass
   uint32_t show_us = 0;        // update_pixels() incl. its own delay(1)
   uint32_t max_loop_us = 0;    // worst single iteration, excluding trailing delay
+  // Estimated current per frame, from pixel values before the power limit
+  // scales them (the same model the limit uses).
+  uint32_t peak_ma = 0;        // highest frame
+  uint64_t sum_ma = 0;         // all frames, for the average
+  uint32_t clipped = 0;        // frames the power limit scaled down
 };
 PerfCounters perf;
+
+// Counts every statistics report since boot, sent or not, so the server can
+// tell how many it missed.
+uint32_t statistics_seq = 0;
+
+// Identify: blink the strand until this time (0: not identifying).
+uint32_t identify_until_ms = 0;
+std::vector<Color> identify_saved;
+
+// Settings setpoint: the id last applied or published by this controller.
+String last_settings_setpoint_id = "";
+// Saved in preferences when name, led count or max current change here
+// (console or USB), so the server learns them before its setpoint applies.
+const char * pref_settings_dirty = "settings_dirty";
+void settings_changed_locally();
+
+// Why the controller last started, as a word.
+const char * reset_reason_word() {
+  switch(esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_EXT: return "external";
+    case ESP_RST_SW: return "sw";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "int_wdt";
+    case ESP_RST_TASK_WDT: return "task_wdt";
+    case ESP_RST_WDT: return "wdt";
+    case ESP_RST_DEEPSLEEP: return "deep_sleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_SDIO: return "sdio";
+    default: return "unknown";
+  }
+}
 
 // returns a random double [0,1)
 double frand() {
@@ -948,7 +985,7 @@ public:
                 return "Rate must be 1-50";
             }
             rate_ = value;
-            Serial.printf("set rate to %d\n", rate_);
+            log_out.printf("set rate to %d\n", rate_);
         }
         return nullptr;
     }
@@ -1310,7 +1347,7 @@ public:
                 return "Intensity must be 0-255";
             }
             intensity_ = value;
-            Serial.printf("set intensity to %d\n", intensity_);
+            log_out.printf("set intensity to %d\n", intensity_);
         }
         return nullptr;
     }
@@ -1541,27 +1578,27 @@ void mdns_print_results(mdns_result_t * results){
     mdns_ip_addr_t * a = NULL;
     int i = 1, t;
     while(r){
-        Serial.printf("%d: Interface: %s, Type: %s\n", i++, if_str[r->tcpip_if], ip_protocol_str[r->ip_protocol]);
+        log_out.printf("%d: Interface: %s, Type: %s\n", i++, if_str[r->tcpip_if], ip_protocol_str[r->ip_protocol]);
         if(r->instance_name){
-            Serial.printf("  PTR : %s\n", r->instance_name);
+            log_out.printf("  PTR : %s\n", r->instance_name);
         }
         if(r->hostname){
-            Serial.printf("  SRV : %s.local:%u\n", r->hostname, r->port);
+            log_out.printf("  SRV : %s.local:%u\n", r->hostname, r->port);
         }
 
         if(r->txt_count){
-            Serial.printf("  TXT : [%u] ", r->txt_count);
+            log_out.printf("  TXT : [%u] ", r->txt_count);
             for(t=0; t<r->txt_count; t++){
-                Serial.printf("%s=%s; ", r->txt[t].key, r->txt[t].value);
+                log_out.printf("%s=%s; ", r->txt[t].key, r->txt[t].value);
             }
-            Serial.printf("\n");
+            log_out.printf("\n");
         }
         a = r->addr;
         while(a){
             if(a->addr.type == IPADDR_TYPE_V6){
-                Serial.printf("  AAAA: " IPV6STR "\n", IPV62STR(a->addr.u_addr.ip6));
+                log_out.printf("  AAAA: " IPV6STR "\n", IPV62STR(a->addr.u_addr.ip6));
             } else {
-                Serial.printf("  A   : " IPSTR "\n", IP2STR(&(a->addr.u_addr.ip4)));
+                log_out.printf("  A   : " IPSTR "\n", IP2STR(&(a->addr.u_addr.ip4)));
             }
             a = a->next;
         }
@@ -1572,16 +1609,16 @@ void mdns_print_results(mdns_result_t * results){
 
 void find_mdns_service(const char * service_name, const char * proto)
 {
-    Serial.printf("Query PTR: %s.%s.local\n", service_name, proto);
+    log_out.printf("Query PTR: %s.%s.local\n", service_name, proto);
 
     mdns_result_t * results = NULL;
     esp_err_t err = mdns_query_ptr(service_name, proto, 1000, 20,  &results);
     if(err){
-        Serial.println("Query Failed");
+        log_out.println("Query Failed");
         return;
     }
     if(!results){
-        Serial.println("No results found!");
+        log_out.println("No results found!");
         return;
     }
 
@@ -1644,7 +1681,56 @@ void cmd_get_nearby_devices(CommandEnvironment & env) {
 void schedule_restart(unsigned long delay_ms = 100) {
   restart_pending = true;
   restart_scheduled_ms = millis() + delay_ms;
-  Serial.printf("Restart scheduled in %lu ms\n", delay_ms);
+  log_out.printf("Restart scheduled in %lu ms\n", delay_ms);
+}
+
+void cmd_identify(CommandEnvironment & env) {
+  int seconds = 10;
+  if (env.args.getParamCount() >= 1) {
+    seconds = atoi(env.args.getCmdParam(1));
+  }
+  if (seconds < 0 || seconds > 60) {
+    env.cerr.println("usage: identify [seconds], 0 to 60 (0 stops)");
+    env.ok = false;
+    return;
+  }
+  identify_until_ms = seconds ? millis() + seconds * 1000 : 0;
+  if (!identify_until_ms) {
+    std::vector<Color>().swap(identify_saved);
+  }
+  env.cout.printf("identify %d s\n", seconds);
+}
+
+void cmd_factory_reset(CommandEnvironment & env) {
+  if (env.args.getParamCount() != 1 || String(env.args.getCmdParam(1)) != "confirm") {
+    env.cout.println("Erases WiFi, name, settings and server, then restarts as new. Run: factory_reset confirm");
+    return;
+  }
+  env.cout.println("Factory reset, restarting");
+  blacken_pixels();
+  preferences.begin("main");
+  preferences.clear();
+  preferences.end();
+  WiFi.disconnect(true, true); // also erases the WiFi driver's saved network
+
+  display.clear();
+  display.drawString(0,0,"Factory reset");
+  display.drawString(0,10,"Restarting");
+  display.display();
+
+  schedule_restart(500);
+}
+
+// Prints the kept output lines after a line number (all of them without one),
+// after a header line with the current time and last line number.
+void cmd_log(CommandEnvironment & env) {
+  uint32_t after = 0;
+  if (env.args.getParamCount() >= 1) {
+    after = strtoul(env.args.getCmdParam(1), nullptr, 10);
+  }
+  String lines = log_out.lines_after(after);
+  env.cout.printf("log now_ms=%lu last_line=%u\n", (unsigned long)millis(), (unsigned)log_out.last_line());
+  env.cout.print(lines);
 }
 
 void cmd_restart (CommandEnvironment & env) {
@@ -1705,15 +1791,15 @@ void load_server() {
   String saved = preferences.getString(pref_server, "");
   preferences.end();
   if(saved.length() && !parse_server(saved, server_host, server_mqtt_port)) {
-    Serial.println("Ignoring invalid saved server: " + saved);
+    log_out.println("Ignoring invalid saved server: " + saved);
     server_host = default_server_host;
     server_mqtt_port = default_mqtt_port;
   }
-  Serial.println("Server: " + server_string());
+  log_out.println("Server: " + server_string());
 }
 
 void return_to_default_server(const char * why) {
-  Serial.printf("Returning to %s:%u (%s)\n", default_server_host, default_mqtt_port, why);
+  log_out.printf("Returning to %s:%u (%s)\n", default_server_host, default_mqtt_port, why);
   preferences.begin("main");
   preferences.remove(pref_server);
   preferences.end();
@@ -1847,7 +1933,7 @@ void set_program(JsonDocument & doc) {
   auto pattern_name = doc["pattern_name"];
   if (pattern_name.is<const char *>()) {
     const char* name = pattern_name.as<const char *>();
-    Serial.printf("Setting pattern: %s\n", name);
+    log_out.printf("Setting pattern: %s\n", name);
     
     // Store pattern name for actuals
     last_pattern_name = String(name);
@@ -1885,7 +1971,7 @@ void set_program(JsonDocument & doc) {
               }
             }
           }
-          Serial.printf("Set %d colors\n", global_color_count);
+          log_out.printf("Set %d colors\n", global_color_count);
         }
         
         // Handle all integer parameters
@@ -1904,9 +1990,9 @@ void set_program(JsonDocument & doc) {
             int brightness_value = value.as<int>();
             if (brightness_value >= 0 && brightness_value <= 100) {
               global_brightness = brightness_value;
-              Serial.printf("Set global brightness = %d\n", brightness_value);
+              log_out.printf("Set global brightness = %d\n", brightness_value);
             } else {
-              Serial.printf("Error: brightness must be 0-100, got %d\n", brightness_value);
+              log_out.printf("Error: brightness must be 0-100, got %d\n", brightness_value);
             }
             continue;
           }
@@ -1916,21 +2002,21 @@ void set_program(JsonDocument & doc) {
             int int_value = value.as<int>();
             const char* error = pattern->set_parameter_int(key, int_value);
             if (error == nullptr) {
-              Serial.printf("Set %s = %d\n", key, int_value);
+              log_out.printf("Set %s = %d\n", key, int_value);
             } else {
-              Serial.printf("Error setting %s: %s\n", key, error);
+              log_out.printf("Error setting %s: %s\n", key, error);
             }
           }
         }
       }
       
       turn_on();
-      Serial.printf("Pattern activated: %s\n", pattern->get_name());
+      log_out.printf("Pattern activated: %s\n", pattern->get_name());
       
       // Save the pattern state to preferences
       save_pattern_state();
     } else {
-      Serial.printf("ERROR: Unknown pattern: %s\n", name);
+      log_out.printf("ERROR: Unknown pattern: %s\n", name);
     }
   }
 }
@@ -2033,7 +2119,9 @@ void cmd_name(CommandEnvironment &env) {
   preferences.begin("main");
   preferences.putString("bt_name", name);
   preferences.end();
-  
+  device_name = name;
+  settings_changed_locally();
+
   env.cout.printf("name = %s", name.c_str());
   schedule_restart();
 }
@@ -2104,6 +2192,11 @@ void publish_statistics() {
   statistics["uptime_seconds"] = millis()/1000;
   // Patterns run on NTP time once it is set (engine_time_ms); before that, on uptime.
   statistics["clock_synced"] = time(nullptr) > 1700000000;
+  statistics["seq"] = statistics_seq++;
+  statistics["reset_reason"] = reset_reason_word();
+  auto wifi = statistics.createNestedObject("wifi");
+  wifi["disconnects"] = wifi_task.drops;
+  wifi["last_reason"] = wifi_task.last_disconnect_reason;
 
   // Frame-timing sample for this publish interval, then reset the counters.
   // Totals are in milliseconds so they can be read against window_ms directly:
@@ -2127,6 +2220,11 @@ void publish_statistics() {
     p["max_loop_us"] = perf.max_loop_us;
     p["led_count"] = led_count;
     p["segments"] = (uint32_t)active_segments.size();
+
+    auto power = statistics.createNestedObject("power");
+    power["peak_ma"] = perf.peak_ma;
+    power["avg_ma"] = perf.draws ? (uint32_t)(perf.sum_ma / perf.draws) : 0;
+    power["clipped_pct"] = perf.draws ? perf.clipped * 100.0 / perf.draws : 0.0;
 
     perf = PerfCounters();
     perf.window_start_ms = now_ms;
@@ -2156,6 +2254,13 @@ void publish_settings() {
   JsonArray formats = settings.createNestedArray("formats");
   formats.add(1);
   formats.add(2);
+  // What else this firmware can do, so the server offers only what works.
+  JsonArray features = settings.createNestedArray("features");
+  features.add("ping");
+  features.add("identify");
+  features.add("factory_reset");
+  features.add("log");
+  features.add("settings_setpoint");
 
 
   // send it
@@ -2182,7 +2287,7 @@ void save_pattern_state() {
   preferences.putBool("lights_on", lights_on);
   preferences.end();
   
-  Serial.printf("Saved program to preferences: %s\n", program_json.c_str());
+  log_out.printf("Saved program to preferences: %s\n", program_json.c_str());
 }
 
 // Observable Pattern: Publish setpoint power (for controller-initiated changes)
@@ -2259,7 +2364,7 @@ void publish_actual_program(String message_id, String status, String error = "")
 void check_initial_sync_complete() {
   if (!initial_sync_complete && !pending_power_sync && !pending_program_sync) {
     initial_sync_complete = true;
-    Serial.println("Initial MQTT sync complete");
+    log_out.println("Initial MQTT sync complete");
     
     // Publish current actual state if we have message IDs
     if (last_actual_power_id.length() > 0) {
@@ -2280,8 +2385,8 @@ void handle_power_setpoint(byte* message, unsigned int length) {
   doc.clear();
   DeserializationError error = deserializeJson(doc, message, length);
   if (error) {
-    Serial.print("handle_power_setpoint deserializeJson() failed: ");
-    Serial.println(error.c_str());
+    log_out.print("handle_power_setpoint deserializeJson() failed: ");
+    log_out.println(error.c_str());
     check_initial_sync_complete();
     return;
   }
@@ -2293,7 +2398,7 @@ void handle_power_setpoint(byte* message, unsigned int length) {
     
     // Apply the power setting
     lights_on = requested_state;
-    Serial.printf("Applied power setpoint: lights_on=%s, id=%s\n", 
+    log_out.printf("Applied power setpoint: lights_on=%s, id=%s\n", 
                   lights_on ? "true" : "false", message_id.c_str());
     
     // Report what we applied
@@ -2313,8 +2418,8 @@ void handle_program_setpoint(byte* message, unsigned int length) {
   DynamicJsonDocument doc(length * 2 + 2048);
   DeserializationError error = deserializeJson(doc, message, length);
   if (error) {
-    Serial.print("handle_program_setpoint deserializeJson() failed: ");
-    Serial.println(error.c_str());
+    log_out.print("handle_program_setpoint deserializeJson() failed: ");
+    log_out.println(error.c_str());
     check_initial_sync_complete();
     return;
   }
@@ -2323,7 +2428,7 @@ void handle_program_setpoint(byte* message, unsigned int length) {
   
   if (message_id != last_actual_program_id) {
     if (doc["format"].as<int>() == 2 && doc["zones"].is<JsonArray>()) {
-      Serial.printf("Applying format 2 setpoint, id=%s\n", message_id.c_str());
+      log_out.printf("Applying format 2 setpoint, id=%s\n", message_id.c_str());
       String why;
       bool ok = apply_engine_zones(doc.as<JsonObject>(), why);
       last_actual_program_id = message_id;
@@ -2332,7 +2437,7 @@ void handle_program_setpoint(byte* message, unsigned int length) {
     } else if (doc.containsKey("segments") && doc["segments"].is<JsonArray>()) {
       free_engine_zones();
       // Multi-segment setpoint — each entry drives an independent pixel range
-      Serial.printf("Applying segment setpoint, id=%s\n", message_id.c_str());
+      log_out.printf("Applying segment setpoint, id=%s\n", message_id.c_str());
       free_active_segments();
 
       JsonArray segments_json = doc["segments"].as<JsonArray>();
@@ -2340,20 +2445,20 @@ void handle_program_setpoint(byte* message, unsigned int length) {
         if (!seg_json.containsKey("program") ||
             !seg_json.containsKey("start_pixel") ||
             !seg_json.containsKey("light_count")) {
-          Serial.println("Segment missing required fields, skipping");
+          log_out.println("Segment missing required fields, skipping");
           continue;
         }
 
         JsonObject prog = seg_json["program"].as<JsonObject>();
         if (!prog.containsKey("pattern_name")) {
-          Serial.println("Segment program missing pattern_name, skipping");
+          log_out.println("Segment program missing pattern_name, skipping");
           continue;
         }
 
         const char* pattern_name = prog["pattern_name"];
         PatternBase* pat = create_pattern_instance(pattern_name);
         if (!pat) {
-          Serial.printf("Unknown pattern '%s', skipping segment\n", pattern_name);
+          log_out.printf("Unknown pattern '%s', skipping segment\n", pattern_name);
           continue;
         }
 
@@ -2418,7 +2523,7 @@ void handle_program_setpoint(byte* message, unsigned int length) {
       // Single-program setpoint (backward-compat) — clear any segment mode
       free_active_segments();
       free_engine_zones();
-      Serial.printf("Applying program setpoint, id=%s\n", message_id.c_str());
+      log_out.printf("Applying program setpoint, id=%s\n", message_id.c_str());
       
       // Create a temporary document with just the program data for set_program
       StaticJsonDocument<2000> program_doc;
@@ -2429,7 +2534,7 @@ void handle_program_setpoint(byte* message, unsigned int length) {
       last_received_program_setpoint_id = message_id;
       publish_actual_program(message_id, "applied");
     } else {
-      Serial.println("Program setpoint missing 'program' or 'segments' field");
+      log_out.println("Program setpoint missing 'program' or 'segments' field");
       last_actual_program_id = message_id;
       publish_actual_program(message_id, "error", "missing_program_field");
     }
@@ -2445,7 +2550,7 @@ void handle_console_command(byte* message, unsigned int length) {
   memcpy(command_string, message, length);
   command_string[length] = '\0';
   
-  Serial.printf("Received console command: %s\n", command_string);
+  log_out.printf("Received console command: %s\n", command_string);
   
   // Parse command using existing infrastructure
   CmdParser parser;
@@ -2472,7 +2577,7 @@ void handle_console_command(byte* message, unsigned int length) {
   snprintf(resultTopic, 99, "controllers/%s/commands/result", mqtt_client_id);
   mqtt.publish(resultTopic, output_string.c_str());
   
-  Serial.printf("Command result published (%d bytes)\n", output_string.length());
+  log_out.printf("Command result published (%d bytes)\n", output_string.length());
 }
 
 void turn_on() {
@@ -2524,7 +2629,7 @@ void set_saturation(uint8_t new_saturation) {
 
 void set_cycles(float new_cycles) {
   if (new_cycles < 0.0001 || new_cycles > 1000) {
-    Serial.println("invalid cycle value");
+    log_out.println("invalid cycle value");
     return;
   }
   cycles = new_cycles;
@@ -2535,7 +2640,7 @@ void set_cycles(float new_cycles) {
 
 void set_speed(float new_speed) {
   if(fabs(new_speed) > 10 ) {
-    Serial.println("invalid speed");
+    log_out.println("invalid speed");
   }
   speed = new_speed;
   preferences.begin("main");
@@ -2739,42 +2844,82 @@ void cmd_set_tree_mode(CommandEnvironment &env) {
 }
 
 
+// Changes the led count now and saves it. Returns an error, or "" when done.
+String apply_led_count(int v) {
+  if (v < 1) {
+    return "led_count must be one or more";
+  }
+  if (v >= max_led_count) {
+    return String("led_count must not be more that ") + max_led_count;
+  }
+  if (v == led_count) {
+    return "";
+  }
+
+  // clear existing leds
+  for(auto & led : leds) {
+    led = Color(0,0,0);
+  }
+  update_pixels();
+  led_count = v;
+  preferences.begin("main");
+  preferences.putInt("led_count", led_count);
+  preferences.end();
+#if defined(use_fastled)
+  FastLED.addLeds<WS2812, pin_strand_1, RGB>(fast_leds, led_count);
+#else
+  digitalLeds_resetPixels(strands, STRANDCNT);
+  digitalLeds_removeStrands(strands, STRANDCNT);
+  STRANDS[0].numPixels = led_count;
+  digitalLeds_addStrands(strands, STRANDCNT);
+
+#endif
+  // strip.updateLength(led_count);
+  return "";
+}
+
+// Changes the power limit now and saves it. Returns an error, or "" when done.
+String apply_max_current(int v) {
+  if (v < 200) {
+    return "max current must be greater than 200 ma";
+  }
+  max_current = v;
+  preferences.begin("main");
+  preferences.putInt("max_current", max_current);
+  preferences.end();
+  return "";
+}
+
+// Changes the name now, without the restart `name` does. Returns an error, or
+// "" when done.
+String apply_device_name(String name) {
+  if (name.length() < 1 || name.length() > 32) {
+    return "device name must be 1 to 32 characters";
+  }
+  if (name == device_name) {
+    return "";
+  }
+  device_name = name;
+  preferences.begin("main");
+  preferences.putString("bt_name", device_name);
+  preferences.end();
+  mdns_hostname_set(device_name.c_str());
+  return "";
+}
+
 void cmd_set_led_count(CommandEnvironment &env) {
   if (env.args.getParamCount() > 1) {
     env.cerr.printf("failed - requires one parameter");
     return;
   }
   if (env.args.getParamCount() == 1) {
-    auto v = atoi(env.args.getCmdParam(1));
-    if (v < 1) {
-      env.cerr.printf("failed - led_count must be one or more");
+    String error = apply_led_count(atoi(env.args.getCmdParam(1)));
+    if (error.length()) {
+      env.cerr.print("failed - ");
+      env.cerr.print(error);
       return;
     }
-
-    if (v >= max_led_count) {
-      env.cerr.printf("failed - led_count must not be more that %d", max_led_count);
-      return;
-    }
-    
-    // clear existing leds
-    for(auto & led : leds) {
-      led = Color(0,0,0);
-    }
-    update_pixels();
-    led_count = v;
-    preferences.begin("main");
-    preferences.putInt("led_count", led_count);
-    preferences.end();
-#if defined(use_fastled)
-    FastLED.addLeds<WS2812, pin_strand_1, RGB>(fast_leds, led_count);
-#else
-    digitalLeds_resetPixels(strands, STRANDCNT);
-    digitalLeds_removeStrands(strands, STRANDCNT);
-    STRANDS[0].numPixels = led_count;
-    digitalLeds_addStrands(strands, STRANDCNT);
-
-#endif
-    // strip.updateLength(led_count);
+    settings_changed_locally();
   }
   env.cout.print("ledcount = ");
   env.cout.println(led_count);
@@ -2787,18 +2932,109 @@ void cmd_set_max_current(CommandEnvironment &env) {
     return;
   }
   if (env.args.getParamCount() == 1) {
-    auto v = atoi(env.args.getCmdParam(1));
-    if (v < 200) {
-      env.cerr.printf("failed - max current must be greater than 200 ma");
+    String error = apply_max_current(atoi(env.args.getCmdParam(1)));
+    if (error.length()) {
+      env.cerr.print("failed - ");
+      env.cerr.print(error);
       return;
     }
-    max_current = v;
-    preferences.begin("main");
-    preferences.putInt("max_current", max_current);
-    preferences.end();
+    settings_changed_locally();
   }
   env.cout.print("max_current = ");
   env.cout.println(max_current);
+  publish_settings();
+}
+
+// Settings setpoint: controllers/{device_id}/setpoints/settings, retained.
+// The server keeps name, led count and max current and the controller takes
+// them whenever it connects, so changes made while it was offline apply.
+// Changes made here (console, USB) are published back as this controller's
+// own setpoint, as the button does for power.
+void publish_setpoint_settings() {
+  String id = "controller_" + String(mqtt_client_id) + "_" + String(millis());
+  auto & doc = shared_json_output_doc;
+  doc.clear();
+  doc["id"] = id;
+  doc["timestamp"] = millis();
+  doc["device_name"] = device_name;
+  doc["led_count"] = led_count;
+  doc["max_current"] = max_current;
+
+  char topic[100];
+  snprintf(topic, 99, "controllers/%s/setpoints/settings", mqtt_client_id);
+  String payload;
+  serializeJson(doc, payload);
+  if (mqtt.publish(topic, payload.c_str(), true)) { // retained=true
+    last_settings_setpoint_id = id;
+    preferences.begin("main");
+    preferences.remove(pref_settings_dirty);
+    preferences.end();
+  }
+}
+
+void settings_changed_locally() {
+  preferences.begin("main");
+  preferences.putBool(pref_settings_dirty, true);
+  preferences.end();
+  if (mqtt.connected()) {
+    publish_setpoint_settings();
+  }
+}
+
+void publish_actual_settings(String message_id, String status, String error = "") {
+  auto & doc = shared_json_output_doc;
+  doc.clear();
+  doc["id"] = message_id;
+  doc["status"] = status;
+  doc["timestamp"] = millis();
+  if (error.length() > 0) {
+    doc["error"] = error;
+  }
+
+  char topic[100];
+  snprintf(topic, 99, "controllers/%s/actuals/settings", mqtt_client_id);
+  publish_json(topic, doc);
+}
+
+void handle_settings_setpoint(byte* message, unsigned int length) {
+  auto & doc = shared_json_input_doc;
+  doc.clear();
+  DeserializationError json_error = deserializeJson(doc, message, length);
+  if (json_error) {
+    log_out.print("handle_settings_setpoint deserializeJson() failed: ");
+    log_out.println(json_error.c_str());
+    return;
+  }
+
+  String message_id = doc["id"] | "";
+  if (message_id.length() == 0 || message_id == last_settings_setpoint_id) {
+    return;
+  }
+
+  // Copy out before applying: publishing reuses the shared documents.
+  bool has_name = doc.containsKey("device_name");
+  String name = doc["device_name"] | "";
+  bool has_led_count = doc.containsKey("led_count");
+  int new_led_count = doc["led_count"] | 0;
+  bool has_max_current = doc.containsKey("max_current");
+  int new_max_current = doc["max_current"] | 0;
+
+  String errors;
+  auto note = [&](String error) {
+    if (error.length()) {
+      if (errors.length()) errors += "; ";
+      errors += error;
+    }
+  };
+  if (has_name) note(apply_device_name(name));
+  if (has_led_count) note(apply_led_count(new_led_count));
+  if (has_max_current) note(apply_max_current(new_max_current));
+
+  last_settings_setpoint_id = message_id;
+  log_out.printf("Applied settings setpoint %s: name=%s led_count=%d max_current=%d%s%s\n",
+                message_id.c_str(), device_name.c_str(), led_count, max_current,
+                errors.length() ? " errors: " : "", errors.c_str());
+  publish_actual_settings(message_id, errors.length() ? "error" : "applied", errors);
   publish_settings();
 }
 
@@ -2835,7 +3071,7 @@ void do_ota_upgrade(bool upgrade_spiffs = false) {
 
 
 
-  Serial.println("Performing OTA upgrade");
+  log_out.println("Performing OTA upgrade");
   
   preferences.begin("main", true);
   String ssid = preferences.getString("ssid","");
@@ -2849,7 +3085,7 @@ void do_ota_upgrade(bool upgrade_spiffs = false) {
   const uint32_t connect_timeout_ms = 30000;
   auto start_time = millis();
   while (WiFi.status() != WL_CONNECTED) {
-    Serial.print("."); // Keep the serial monitor lit!
+    log_out.print("."); // Keep the serial monitor lit!
     auto elapsed = millis()-start_time;
     if(elapsed > connect_timeout_ms) {
       display.clear();
@@ -2861,7 +3097,7 @@ void do_ota_upgrade(bool upgrade_spiffs = false) {
     }
     delay(500);
   }
-  Serial.println("connected, doing upgrade");
+  log_out.println("connected, doing upgrade");
   // Keep the radio awake for the download. With modem sleep (the default),
   // firmware upgrades on Test repeatedly stalled at ~64KB and timed out,
   // while SPIFFS downloads of 1.4MB never did (2026-10-25/26).
@@ -2870,7 +3106,7 @@ void do_ota_upgrade(bool upgrade_spiffs = false) {
     display.clear();
     display.drawString(0,0,"Upgrading SPIFFS");
     display.display();
-    Serial.println("Upgrading SPIFFS");
+    log_out.println("Upgrading SPIFFS");
     // SPIFFS is the last step, so a later upgrade starts from the default
     // directory again unless it names another.
     preferences.begin("main");
@@ -2878,7 +3114,7 @@ void do_ota_upgrade(bool upgrade_spiffs = false) {
     preferences.end();
     do_ota_upgrade(server_host, 80, ota_dir + "/spiffs.bin",U_SPIFFS);
   } else {
-    Serial.println("Upgrading firmware");
+    log_out.println("Upgrading firmware");
     display.clear();
     display.drawString(0,0,"Upgrading Firmware");
     display.display();
@@ -2887,7 +3123,7 @@ void do_ota_upgrade(bool upgrade_spiffs = false) {
     preferences.begin("main");
     preferences.putBool(pref_do_ota_spiffs_on_boot,true);
     preferences.end();
-    Serial.println("Restarting to perform SPIFFS upgrade");
+    log_out.println("Restarting to perform SPIFFS upgrade");
     delay(500);
   }
 
@@ -2919,8 +3155,8 @@ const uint8_t gamma8[] = {
 
 void setup() {
   Serial.begin(921600);
-  Serial.println();
-  Serial.println("booting Nerdlights");
+  log_out.println();
+  log_out.println("booting Nerdlights");
   load_server();
 
 
@@ -3021,6 +3257,12 @@ void setup() {
   commands.emplace_back(
     Command("restart", cmd_restart, "restart the device"));
   commands.emplace_back(
+    Command("identify", cmd_identify, "blink the lights so you can find this controller [seconds], default 10, 0 stops"));
+  commands.emplace_back(
+    Command("factory_reset", cmd_factory_reset, "erase WiFi, name, settings and server and restart as new: factory_reset confirm"));
+  commands.emplace_back(
+    Command("log", cmd_log, "print recent output lines [after_line]"));
+  commands.emplace_back(
     Command("server", cmd_server, "show or set the server (host[:port], or default); restarts when set"));
   commands.emplace_back(
     Command("get_nearby_devices", cmd_get_nearby_devices, "use network discover to find nearby Nerd Lights"));
@@ -3075,8 +3317,8 @@ void setup() {
     HTTP_POST,
     // request
     [](AsyncWebServerRequest * request){
-      Serial.println("got a request");
-      Serial.println(request->contentLength());
+      log_out.println("got a request");
+      log_out.println(request->contentLength());
 
       auto params=request->params();
       for(int i=0;i<params;i++){
@@ -3100,8 +3342,8 @@ void setup() {
               str_command = body.substring(n_start);
               done=true;
             }
-            Serial.print("command: ");
-            Serial.println(str_command);
+            log_out.print("command: ");
+            log_out.println(str_command);
           
 
             parser.parseCmd((char *)str_command.c_str());
@@ -3145,7 +3387,7 @@ void setup() {
   preferences.end();
   
   if (saved_program.length() > 0) {
-    Serial.printf("Restoring program from preferences: %s\n", saved_program.c_str());
+    log_out.printf("Restoring program from preferences: %s\n", saved_program.c_str());
     
     // Parse and apply the saved program
     auto & doc = shared_json_input_doc;
@@ -3153,20 +3395,20 @@ void setup() {
     DeserializationError error = deserializeJson(doc, saved_program);
     if (!error) {
       set_program(doc);
-      Serial.println("Program restored successfully");
+      log_out.println("Program restored successfully");
     } else {
-      Serial.printf("Error parsing saved program: %s\n", error.c_str());
+      log_out.printf("Error parsing saved program: %s\n", error.c_str());
     }
   } else {
-    Serial.println("No saved program found, using defaults");
+    log_out.println("No saved program found, using defaults");
   }
   
   // Restore lights_on state
   lights_on = saved_lights_on;
-  Serial.printf("Lights state: %s\n", lights_on ? "ON" : "OFF");
+  log_out.printf("Lights state: %s\n", lights_on ? "ON" : "OFF");
   
   // Start rendering immediately - pattern is loaded and ready
-  Serial.println("Setup complete - lights will render with last saved pattern");
+  log_out.println("Setup complete - lights will render with last saved pattern");
 
   // Start the perf window here so the first published sample measures the
   // render loop rather than boot time.
@@ -3272,10 +3514,10 @@ void rotate() {
     if(i_temp2 >= led_count) i_temp2 = 0;
     float part_2 = f_pos - i_temp;
     if(i_temp < 0 || i_temp >= led_count) {
-      Serial.printf("Error: offset: %f i_temp:%d i:%d led_count:%d f_pos:%f\n",offset,i_temp,i,led_count,f_pos);
+      log_out.printf("Error: offset: %f i_temp:%d i:%d led_count:%d f_pos:%f\n",offset,i_temp,i,led_count,f_pos);
     }
     if(i_temp2 < 0 || i_temp2 >= led_count) {
-      Serial.printf("Error: offset: %f i_temp2:%d i:%d led_count:%d f_pos:%f\n",offset, i_temp,i,led_count,f_pos);
+      log_out.printf("Error: offset: %f i_temp2:%d i:%d led_count:%d f_pos:%f\n",offset, i_temp,i,led_count,f_pos);
     }
     leds[i] =  mix_colors(strip_copy[i_temp], strip_copy[i_temp2], part_2);
   }
@@ -3398,13 +3640,25 @@ bool is_wifi_connected_to_internet() {
 
 
 void mqtt_callback(char* topic, byte* message, unsigned int length) {
-  Serial.print("Message arrived on topic: ");
-  Serial.print(topic);
-  Serial.println(". Message: ");
-  for (int i = 0; i < length; i++) {
-    Serial.print((char)message[i]);
+  // Ping: echo the payload straight back, unlogged (it comes every minute).
+  static char ping_topic[100] = "";
+  if (!ping_topic[0]) {
+    snprintf(ping_topic, 99, "controllers/%s/ping", mqtt_client_id);
   }
-  Serial.println();
+  if (strcmp(topic, ping_topic) == 0) {
+    char pong_topic[100];
+    snprintf(pong_topic, 99, "controllers/%s/pong", mqtt_client_id);
+    mqtt.publish(pong_topic, message, length, false);
+    return;
+  }
+
+  log_out.print("Message arrived on topic: ");
+  log_out.print(topic);
+  log_out.println(". Message: ");
+  for (int i = 0; i < length; i++) {
+    log_out.print((char)message[i]);
+  }
+  log_out.println();
 
   // NEW: Check for observable pattern setpoint topics first
   String topicStr = String(topic);
@@ -3418,6 +3672,9 @@ void mqtt_callback(char* topic, byte* message, unsigned int length) {
       return;
     } else if (settingType == "program") {
       handle_program_setpoint(message, length);
+      return;
+    } else if (settingType == "settings") {
+      handle_settings_setpoint(message, length);
       return;
     }
   }
@@ -3439,8 +3696,8 @@ void mqtt_callback(char* topic, byte* message, unsigned int length) {
   doc.clear();
   DeserializationError error = deserializeJson(doc, message, length);
   if (error) {
-    Serial.print("deserializeJson() failed: ");
-    Serial.println(error.c_str());
+    log_out.print("deserializeJson() failed: ");
+    log_out.println(error.c_str());
     return;
   }
 
@@ -3455,7 +3712,7 @@ void mqtt_callback(char* topic, byte* message, unsigned int length) {
   }
 
   if (doc["cmd"] == "set_program") {
-    Serial.println("setting program");
+    log_out.println("setting program");
     set_program(doc);
     publish_program();
   }
@@ -3472,8 +3729,8 @@ void mqtt_callback(char* topic, byte* message, unsigned int length) {
   //     CommandEnvironment env(parser, Serial, Serial);
   //     command->execute(env);
   //   } else {
-  //     Serial.print("ERROR: Command not found - ");
-  //     Serial.println(parser.getCommand());
+  //     log_out.print("ERROR: Command not found - ");
+  //     log_out.println(parser.getCommand());
   //   }
   
   // }
@@ -3514,7 +3771,7 @@ bool mqtt_subscribed = false;
 void loop() {
   // Check for pending restart
   if (restart_pending && millis() >= restart_scheduled_ms) {
-    Serial.println("Executing scheduled restart");
+    log_out.println("Executing scheduled restart");
     blacken_pixels();
     display.clear();
     display.drawString(0,0,"Restarting");
@@ -3543,7 +3800,7 @@ void loop() {
 
   command_button.execute(loop_ms);
   if(command_button.is_click()) {
-    Serial.println("command clicked");
+    log_out.println("command clicked");
     
     // Use the new toggle function from upstream
     toggle_on_off();
@@ -3557,7 +3814,7 @@ void loop() {
     }
   }
   if(command_button.is_long_press()) {
-    Serial.println("command long pressed");
+    log_out.println("command long pressed");
     if(!is_default_server()) {
       return_to_default_server("button long press");
     }
@@ -3589,11 +3846,11 @@ void loop() {
           bool connect_result = mqtt.connect(mqtt_client_id, username, password);
           
           if(connect_result) {
-            Serial.printf("MQTT connected immediately as %s\n", mqtt_client_id);
+            log_out.printf("MQTT connected immediately as %s\n", mqtt_client_id);
             mqtt_state = MQTT_STATE_CONNECTED;
             mqtt_backoff_delay_ms = 1000;  // Reset backoff on success
           } else {
-            Serial.printf("MQTT connection attempt started for %s\n", mqtt_client_id);
+            log_out.printf("MQTT connection attempt started for %s\n", mqtt_client_id);
             // Will check state in CONNECTING case
           }
         }
@@ -3602,14 +3859,14 @@ void loop() {
       case MQTT_STATE_CONNECTING:
         // Check if connection completed
         if(mqtt.connected()) {
-          Serial.printf("MQTT connected as %s\n", mqtt_client_id);
+          log_out.printf("MQTT connected as %s\n", mqtt_client_id);
           mqtt_state = MQTT_STATE_CONNECTED;
           mqtt_backoff_delay_ms = 1000;  // Reset backoff on success
         } 
         // Check for timeout
         else if(loop_ms - mqtt_last_connect_attempt_ms > MQTT_CONNECT_TIMEOUT_MS) {
           int mqtt_error = mqtt.state();
-          Serial.printf("MQTT connection timeout, state=%d (%s), retrying in %lums\n", 
+          log_out.printf("MQTT connection timeout, state=%d (%s), retrying in %lums\n", 
                         mqtt_error, mqtt_state_to_string(mqtt_error), mqtt_backoff_delay_ms);
           mqtt_state = MQTT_STATE_FAILED;
           
@@ -3621,7 +3878,7 @@ void loop() {
       case MQTT_STATE_CONNECTED:
         // Check if disconnected
         if(!mqtt.connected()) {
-          Serial.println("MQTT disconnected, will reconnect");
+          log_out.println("MQTT disconnected, will reconnect");
           mqtt_state = MQTT_STATE_IDLE;
           mqtt_subscribed = false;
           mqtt_backoff_delay_ms = 1000;  // Reset backoff
@@ -3631,7 +3888,7 @@ void loop() {
   } else {
     // No internet, reset to idle state
     if(mqtt_state != MQTT_STATE_IDLE) {
-      Serial.println("WiFi lost, resetting MQTT state");
+      log_out.println("WiFi lost, resetting MQTT state");
       mqtt_state = MQTT_STATE_IDLE;
       mqtt_subscribed = false;
     }
@@ -3640,7 +3897,7 @@ void loop() {
   if(mqtt.connected() && !mqtt_subscribed) {
     mqtt.setCallback(mqtt_callback);
 
-    Serial.printf("MQTT Connected, listening to topic: %s\n", mqtt_client_id);
+    log_out.printf("MQTT Connected, listening to topic: %s\n", mqtt_client_id);
     mqtt.subscribe(mqtt_client_id); // Keep legacy subscription for backward compatibility
     
     // NEW: Subscribe to observable pattern setpoint topics
@@ -3651,14 +3908,30 @@ void loop() {
     
     mqtt.subscribe(powerSetpointTopic);
     mqtt.subscribe(programSetpointTopic);
-    Serial.printf("Subscribed to observable pattern topics: %s, %s\n", 
+    log_out.printf("Subscribed to observable pattern topics: %s, %s\n", 
                   powerSetpointTopic, programSetpointTopic);
     
     // NEW: Subscribe to command console topic
     char consoleCommandTopic[100];
     snprintf(consoleCommandTopic, 99, "controllers/%s/commands/console", mqtt_client_id);
     mqtt.subscribe(consoleCommandTopic);
-    Serial.printf("Subscribed to console commands topic: %s\n", consoleCommandTopic);
+    log_out.printf("Subscribed to console commands topic: %s\n", consoleCommandTopic);
+
+    // Settings changed here while offline go to the server first, so the
+    // retained setpoint we get back on subscribing is our own.
+    preferences.begin("main", true);
+    bool settings_dirty = preferences.getBool(pref_settings_dirty, false);
+    preferences.end();
+    if (settings_dirty) {
+      publish_setpoint_settings();
+    }
+    char settingsSetpointTopic[100];
+    snprintf(settingsSetpointTopic, 99, "controllers/%s/setpoints/settings", mqtt_client_id);
+    mqtt.subscribe(settingsSetpointTopic);
+
+    char pingTopic[100];
+    snprintf(pingTopic, 99, "controllers/%s/ping", mqtt_client_id);
+    mqtt.subscribe(pingTopic);
     
     mqtt_subscribed = true;
     
@@ -3682,7 +3955,7 @@ void loop() {
   // NEW: Handle retained message timeout for observable pattern
   if (!initial_sync_complete && (pending_power_sync || pending_program_sync)) {
     if (millis() - sync_start_time > retained_message_timeout) {
-      Serial.println("Retained message timeout - assuming no retained messages exist");
+      log_out.println("Retained message timeout - assuming no retained messages exist");
       pending_power_sync = false;
       pending_program_sync = false;
       check_initial_sync_complete();
@@ -3690,7 +3963,7 @@ void loop() {
   }
 
   if(every_n_ms(last_loop_ms, loop_ms, 1000)) {
-    // Serial.printf("draw_count: %lu\n", draw_count);
+    // log_out.printf("draw_count: %lu\n", draw_count);
   }
 
   if (every_n_ms(last_loop_ms, loop_ms, 100)) {
@@ -3768,8 +4041,8 @@ Below stuff would be good for a config page
       CommandEnvironment env(parser, Serial, Serial);
       command->execute(env);
     } else {
-      Serial.print("ERROR: Command not found - ");
-      Serial.println(parser.getCommand());
+      log_out.print("ERROR: Command not found - ");
+      log_out.println(parser.getCommand());
     }
   }
 
@@ -3784,7 +4057,7 @@ Below stuff would be good for a config page
     // ++fps_frame_count;
     // if (loop_ms - fps_last_print_ms >= 1000) {
     //   float fps = fps_frame_count * 1000.0 / (loop_ms - fps_last_print_ms);
-    //   Serial.printf("FPS: %.1f\n", fps);
+    //   log_out.printf("FPS: %.1f\n", fps);
     //   fps_frame_count = 0;
     //   fps_last_print_ms = loop_ms;
     // }
@@ -3802,6 +4075,23 @@ Below stuff would be good for a config page
     }
     perf.render_us += micros() - draw_phase_us;
 
+    // Identify: full white every other quarter second, over whatever is
+    // showing. The frame is put back after it's sent, since some patterns
+    // build on the last frame. White still goes through the current limit.
+    bool identify_showing = false;
+    if (identify_until_ms) {
+      if ((int32_t)(millis() - identify_until_ms) >= 0) {
+        identify_until_ms = 0;
+        std::vector<Color>().swap(identify_saved);
+      } else if ((millis() / 250) % 2 == 0) {
+        identify_saved.assign(leds.begin(), leds.begin() + led_count);
+        for (uint16_t i = 0; i < led_count; i++) {
+          leds[i] = Color(255, 255, 255);
+        }
+        identify_showing = true;
+      }
+    }
+
     // enforce current limit
     draw_phase_us = micros();
     {
@@ -3812,7 +4102,11 @@ Below stuff would be good for a config page
         Color p = leds[i];
         sum_rgb += p.r + p.g + p.b;
       }
+      const uint32_t estimated_ma = base_current + sum_rgb * 3 / 50;
+      if (estimated_ma > perf.peak_ma) perf.peak_ma = estimated_ma;
+      perf.sum_ma += estimated_ma;
       if(sum_rgb > max_sum_rgb) {
+        ++perf.clipped;
         for (uint16_t i = 0; i < led_count; i++) {
           Color p = leds[i];
           p.r = mul_div(p.r, max_sum_rgb, sum_rgb);
@@ -3834,6 +4128,10 @@ Below stuff would be good for a config page
     draw_phase_us = micros();
     update_pixels();
     perf.show_us += micros() - draw_phase_us;
+
+    if (identify_showing) {
+      std::copy(identify_saved.begin(), identify_saved.end(), leds.begin());
+    }
   }
 
   // Worst-case iteration, measured before the trailing delay so it reflects
@@ -4053,7 +4351,7 @@ static bool look_to_config(JsonObject look, nl_config &c, String &error) {
         for (uint16_t e = 0; nl_effect_name(e); e++)
             if (strcasecmp(type, nl_effect_name(e)) == 0) t = e;
         if (t < 0) {
-            Serial.printf("look: unknown effect '%s' skipped\n", type);
+            log_out.printf("look: unknown effect '%s' skipped\n", type);
             continue;
         }
         int k = nl_config_add_effect(&c, t);
@@ -4086,7 +4384,7 @@ bool apply_engine_zones(JsonObject doc, String &error) {
         z.copy = strcmp(zj["join"] | "chain", "copy") == 0;
         int length = zj["length"] | 0;
         if (length > NL_MAX_PIXELS) {
-            Serial.printf("zone %d: length %d capped at %d\n", z.zone_id, length, NL_MAX_PIXELS);
+            log_out.printf("zone %d: length %d capped at %d\n", z.zone_id, length, NL_MAX_PIXELS);
             length = NL_MAX_PIXELS;
         }
         z.length = (uint16_t)length;
@@ -4097,7 +4395,7 @@ bool apply_engine_zones(JsonObject doc, String &error) {
         String why;
         if (!look_to_config(zj["look"], c, why)) {
             error = String("zone ") + z.zone_id + ": " + why;
-            Serial.println(error);
+            log_out.println(error);
             nl_config_defaults(&c, NL_BASE_NORMAL);   // keep the zone, plain white
         }
         c.brightness = zj["brightness"] | 100;
@@ -4122,7 +4420,7 @@ bool apply_engine_zones(JsonObject doc, String &error) {
             nl_program_free(z.program);
             free(z.rgb);
         }
-        Serial.println(error);
+        log_out.println(error);
         return false;
     }
     free_engine_zones();
@@ -4130,7 +4428,7 @@ bool apply_engine_zones(JsonObject doc, String &error) {
     engine_zones = zones;
     engine_zones_active = true;
     use_patterns = true;
-    Serial.printf("format 2: %d zones, %u bytes free\n", (int)engine_zones.size(), ESP.getFreeHeap());
+    log_out.printf("format 2: %d zones, %u bytes free\n", (int)engine_zones.size(), ESP.getFreeHeap());
     return error.length() == 0;
 }
 
@@ -4696,14 +4994,14 @@ void init_pattern_system() {
     pattern_registry.register_pattern(&chase_pattern);
     pattern_registry.register_pattern(&lightning_pattern);
     pattern_registry.set_active_pattern("Solid");
-    Serial.println("Pattern registry initialized");
+    log_out.println("Pattern registry initialized");
 }
 
 // Publish pattern definitions to MQTT - called from setup() after pattern init
 void publish_pattern_definitions() {
     // Guard: Only publish if MQTT is connected
     if(!mqtt.connected()) {
-        Serial.println("Skipping pattern definitions publish - MQTT not connected");
+        log_out.println("Skipping pattern definitions publish - MQTT not connected");
         return;
     }
     
@@ -4712,11 +5010,11 @@ void publish_pattern_definitions() {
     const char* json = pattern_registry.patterns_to_json();
     mqtt.publish(topic, json, true); // retained=true
     
-    Serial.println("Published pattern definitions to MQTT:");
-    Serial.print("  Topic: ");
-    Serial.println(topic);
-    Serial.print("  Payload length: ");
-    Serial.println(strlen(json));
+    log_out.println("Published pattern definitions to MQTT:");
+    log_out.print("  Topic: ");
+    log_out.println(topic);
+    log_out.print("  Payload length: ");
+    log_out.println(strlen(json));
 }
 
 

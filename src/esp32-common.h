@@ -3,6 +3,7 @@
 #include "WiFi.h"
 #include "Preferences.h"
 #include "StringStream.h"
+#include "log_out.h"
 #include "DNSServer.h"
 
 #include <mdns.h>
@@ -114,6 +115,11 @@ public:
   bool trace = false;
   bool log_serial = true;
 
+  // Reported in statistics: connections lost since boot, and the station's
+  // last disconnect reason (wifi_err_reason_t, set by the event handler).
+  uint32_t drops = 0;
+  volatile uint8_t last_disconnect_reason = 0;
+
   enum {
     status_disabled,
     status_not_connected,
@@ -143,10 +149,10 @@ public:
     //initialize mDNS service
     esp_err_t err = mdns_init();
     if (err) {
-        Serial.printf("MDNS Init failed: %d\n", err);
+        log_out.printf("MDNS Init failed: %d\n", err);
         return;
     }
-    Serial.println("MDNS started");
+    log_out.println("MDNS started");
 
     //set hostname
     mdns_hostname_set(host_name.c_str());
@@ -154,7 +160,7 @@ public:
     //set default instance
     String instance_name = "Nerd Lights - " + host_name;
     mdns_instance_name_set(host_name.c_str());
-    Serial.println("MDNS instance set");
+    log_out.println("MDNS instance set");
   }
 
 // advertise servies over mdns
@@ -195,11 +201,11 @@ void add_mdns_services()
       current_state = status_not_connected;
     }
 
-    Serial.print("connection info set to ssid: ");
-    Serial.print(ssid);
+    log_out.print("connection info set to ssid: ");
+    log_out.print(ssid);
     // Never print the password: serial output reaches anyone with a cable.
-    Serial.print(password.length() ? " (password set)" : " (no password)");
-    Serial.println();
+    log_out.print(password.length() ? " (password set)" : " (no password)");
+    log_out.println();
   }
 
 
@@ -244,7 +250,7 @@ void add_mdns_services()
       case status_connecting:
         if(wifi_status == WL_CONNECT_FAILED) {
           current_state = status_not_connected;
-          if(trace) Serial.println("connection failed");
+          if(trace) log_out.println("connection failed");
           current_state = status_not_connected;
           break;
         }
@@ -255,10 +261,10 @@ void add_mdns_services()
           start_mdns_service();
           add_mdns_services();
           current_state = status_connected;
-          if(trace) Serial.print("wifi connected, web server started");
+          if(trace) log_out.print("wifi connected, web server started");
         } else {
           if(ms - connect_start_ms > 5000) {
-            if(trace) Serial.print("couldn't connect, trying again");
+            if(trace) log_out.print("couldn't connect, trying again");
             //WiFi.disconnect();
             current_state = status_not_connected;
             break;
@@ -268,7 +274,8 @@ void add_mdns_services()
 
       case status_connected:
         if (wifi_status != WL_CONNECTED) {
-          if(trace) Serial.print("wifi disconnected, web server stopped");
+          ++drops;
+          log_out.printf("wifi disconnected, reason %u\n", (unsigned)last_disconnect_reason);
           current_state = status_not_connected;
           //server.end();
           //WiFi.disconnect();
@@ -276,7 +283,7 @@ void add_mdns_services()
         break;
 
       default:
-        Serial.println("invalid sate in WifiTask");
+        log_out.println("invalid sate in WifiTask");
     }
     last_execute_ms = ms;
   }
@@ -343,10 +350,10 @@ void init_display() {
 void esp32_common_setup() {
   //Serial.begin(921600);
   if(!SPIFFS.begin()){
-    Serial.println("SPIFFS.begin Failed");
+    log_out.println("SPIFFS.begin Failed");
     return;
   }
-  Serial.println("SPIFFS started");
+  log_out.println("SPIFFS started");
   preferences.begin("main", true);
   wifi_task.set_connection_info(preferences.getString("ssid",""), preferences.getString("password",""));
   wifi_task.set_enable(preferences.getBool("enable_wifi", true));
@@ -355,7 +362,12 @@ void esp32_common_setup() {
   init_display();
 
 
-  commands.reserve(50);
+  // Runs on the WiFi task: only record the reason here, print nothing.
+  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+    wifi_task.last_disconnect_reason = info.wifi_sta_disconnected.reason;
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+
+  commands.reserve(60);
   commands.emplace_back(Command{"help", cmd_help, "displays list of available commands"});
   commands.emplace_back(Command{"set_wifi_config", cmd_set_wifi_config, "{ssid} {password}"});
 //  commands.emplace_back(Command{"set_enable_wifi", cmd_set_enable_wifi});
@@ -365,8 +377,8 @@ void esp32_common_setup() {
     HTTP_POST,
     // request
     [](AsyncWebServerRequest * request){
-      //Serial.println("got a request");
-      //Serial.println(request->contentLength());
+      //log_out.println("got a request");
+      //log_out.println(request->contentLength());
 
       auto params=request->params();
       for(int i=0;i<params;i++){
@@ -415,7 +427,7 @@ void esp32_common_loop() {
   }
   static LineReader line_reader;
   static String last_bluetooth_line;
-  auto & serial = Serial;
+  auto & serial = log_out;
 
   // check for a new line in bluetooth
   if(line_reader.get_line(serial)) {
