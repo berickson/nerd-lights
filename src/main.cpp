@@ -123,6 +123,7 @@ bool pending_power_sync = true;
 
 // Scheduled restart state
 static bool restart_pending = false;
+static bool erase_wifi_on_restart = false; // factory_reset: after its reply is sent
 static unsigned long restart_scheduled_ms = 0;
 bool pending_program_sync = true;
 unsigned long sync_start_time = 0;
@@ -1711,7 +1712,7 @@ void cmd_factory_reset(CommandEnvironment & env) {
   preferences.begin("main");
   preferences.clear();
   preferences.end();
-  WiFi.disconnect(true, true); // also erases the WiFi driver's saved network
+  erase_wifi_on_restart = true;
 
   display.clear();
   display.drawString(0,0,"Factory reset");
@@ -3781,6 +3782,9 @@ void loop() {
     display.clear();
     display.drawString(0,0,"Restarting");
     display.display();
+    if (erase_wifi_on_restart) {
+      WiFi.disconnect(true, true); // also erases the WiFi driver's saved network
+    }
     delay(100);
     ESP.restart();
   }
