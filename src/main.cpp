@@ -3646,9 +3646,14 @@ void mqtt_callback(char* topic, byte* message, unsigned int length) {
     snprintf(ping_topic, 99, "controllers/%s/ping", mqtt_client_id);
   }
   if (strcmp(topic, ping_topic) == 0) {
+    // message points into PubSubClient's buffer, which publish() reuses:
+    // copy it out first.
+    byte payload[128];
+    unsigned int n = min(length, (unsigned int)sizeof(payload));
+    memcpy(payload, message, n);
     char pong_topic[100];
     snprintf(pong_topic, 99, "controllers/%s/pong", mqtt_client_id);
-    mqtt.publish(pong_topic, message, length, false);
+    mqtt.publish(pong_topic, payload, n, false);
     return;
   }
 
