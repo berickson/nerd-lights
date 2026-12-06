@@ -4033,23 +4033,9 @@ Below stuff would be good for a config page
     perf.display_us += micros() - display_start_us;
   }
 
-  static LineReader serial_line_reader;
-
-  // check for a new line in serial
-  if (serial_line_reader.get_line(Serial)) {
-    CmdParser parser;
-    parser.setOptIgnoreQuote();
-
-    parser.parseCmd((char *)serial_line_reader.line.c_str());
-    Command *command = get_command_by_name(parser.getCommand());
-    if (command) {
-      CommandEnvironment env(parser, Serial, Serial);
-      command->execute(env);
-    } else {
-      log_out.print("ERROR: Command not found - ");
-      log_out.println(parser.getCommand());
-    }
-  }
+  // Serial commands are read in esp32_common_loop() only. A second reader
+  // here took whichever lines arrived mid-loop, kept their quotes and could
+  // split a line between the two.
 
   const float desired_fps = 30.0;
   if(every_n_ms(last_loop_ms, loop_ms, (int)(1000 / desired_fps))) {
