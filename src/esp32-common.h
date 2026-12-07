@@ -131,6 +131,19 @@ public:
   uint32_t drops = 0;
   volatile uint8_t last_disconnect_reason = 0;
 
+  // Moving to a stronger point while connected: a controller stays on the
+  // point it joined, however weak, until the connection drops. When the
+  // signal is weak it looks for a much stronger point with the same name.
+  static const uint32_t roam_first_ms = 2 * 60 * 1000;   // after connecting
+  static const uint32_t roam_every_ms = 10 * 60 * 1000;
+  static const int roam_below_dbm = -67;
+  static const int roam_margin_db = 8;
+  uint32_t moves = 0;                    // reported in statistics
+  unsigned long connected_ms = 0;
+  unsigned long last_roam_check_ms = 0;
+  bool roam_scanning = false;
+  volatile bool moving = false;          // the move's own disconnect isn't a drop
+
   enum {
     status_disabled,
     status_not_connected,
@@ -220,6 +233,48 @@ void add_mdns_services()
   }
 
 
+  // While connected: every roam_every_ms, if the signal is weaker than
+  // roam_below_dbm, scan (in the background, about 2 s off channel; patterns
+  // keep running) for this network's name, and move to a point at least
+  // roam_margin_db stronger.
+  void roam(unsigned long ms) {
+    if(!roam_scanning) {
+      if(ms - connected_ms < roam_first_ms || ms - last_roam_check_ms < roam_every_ms) return;
+      last_roam_check_ms = ms;
+      if(WiFi.RSSI() >= roam_below_dbm) return;
+      if(WiFi.scanNetworks(true, false, false, 120, 0, ssid.c_str()) == WIFI_SCAN_FAILED) return;
+      roam_scanning = true;
+      return;
+    }
+    int16_t n = WiFi.scanComplete();
+    if(n == WIFI_SCAN_RUNNING) return;
+    roam_scanning = false;
+    if(n < 0) return;   // failed: try again at the next check
+
+    String current = WiFi.BSSIDstr();
+    int current_rssi = WiFi.RSSI();
+    int best = -1;
+    for(int i = 0; i < n; ++i) {
+      if(WiFi.SSID(i) != ssid || WiFi.BSSIDstr(i) == current) continue;
+      if(best < 0 || WiFi.RSSI(i) > WiFi.RSSI(best)) best = i;
+    }
+    if(best >= 0 && WiFi.RSSI(best) >= current_rssi + roam_margin_db) {
+      uint8_t bssid[6];
+      memcpy(bssid, WiFi.BSSID(best), sizeof(bssid));
+      int32_t channel = WiFi.channel(best);
+      log_out.printf("wifi moving from %s (%d dBm) to %s (%d dBm) channel %d\n",
+        current.c_str(), current_rssi, WiFi.BSSIDstr(best).c_str(), (int)WiFi.RSSI(best), (int)channel);
+      WiFi.scanDelete();
+      ++moves;
+      moving = true;
+      connect_start_ms = ms;
+      current_state = status_connecting;
+      WiFi.begin(ssid.c_str(), password.c_str(), channel, bssid);
+      return;
+    }
+    WiFi.scanDelete();
+  }
+
   void execute() {
     auto ms = millis();
     auto wifi_status = WiFi.status();
@@ -260,6 +315,7 @@ void add_mdns_services()
       
       case status_connecting:
         if(wifi_status == WL_CONNECT_FAILED) {
+          moving = false;
           current_state = status_not_connected;
           if(trace) log_out.println("connection failed");
           current_state = status_not_connected;
@@ -272,6 +328,9 @@ void add_mdns_services()
           start_mdns_service();
           add_mdns_services();
           current_state = status_connected;
+          connected_ms = ms;
+          last_roam_check_ms = ms;
+          moving = false;
           log_out.printf("wifi connected to %s channel %d, %d dBm, in %lu ms\n",
             WiFi.BSSIDstr().c_str(), (int)WiFi.channel(), (int)WiFi.RSSI(), ms - connect_start_ms);
         } else {
@@ -279,6 +338,8 @@ void add_mdns_services()
           if(ms - connect_start_ms > 15000) {
             if(trace) log_out.print("couldn't connect, trying again");
             //WiFi.disconnect();
+            // A failed move: join by name again, which also drops the BSSID.
+            moving = false;
             current_state = status_not_connected;
             break;
           }
@@ -289,10 +350,16 @@ void add_mdns_services()
         if (wifi_status != WL_CONNECTED) {
           ++drops;
           log_out.printf("wifi disconnected, reason %u\n", (unsigned)last_disconnect_reason);
+          if(roam_scanning) {
+            WiFi.scanDelete();
+            roam_scanning = false;
+          }
           current_state = status_not_connected;
           //server.end();
           //WiFi.disconnect();
+          break;
         }
+        roam(ms);
         break;
 
       default:
@@ -377,7 +444,7 @@ void esp32_common_setup() {
 
   // Runs on the WiFi task: only record the reason here, print nothing.
   WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
-    wifi_task.last_disconnect_reason = info.wifi_sta_disconnected.reason;
+    if(!wifi_task.moving) wifi_task.last_disconnect_reason = info.wifi_sta_disconnected.reason;
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
   commands.reserve(60);

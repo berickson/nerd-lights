@@ -2200,6 +2200,7 @@ void publish_statistics() {
   wifi["last_reason"] = wifi_task.last_disconnect_reason;
   wifi["bssid"] = WiFi.BSSIDstr();
   wifi["channel"] = WiFi.channel();
+  wifi["moves"] = wifi_task.moves;
 
   // Frame-timing sample for this publish interval, then reset the counters.
   // Totals are in milliseconds so they can be read against window_ms directly:
