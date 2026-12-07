@@ -2198,6 +2198,8 @@ void publish_statistics() {
   auto wifi = statistics.createNestedObject("wifi");
   wifi["disconnects"] = wifi_task.drops;
   wifi["last_reason"] = wifi_task.last_disconnect_reason;
+  wifi["bssid"] = WiFi.BSSIDstr();
+  wifi["channel"] = WiFi.channel();
 
   // Frame-timing sample for this publish interval, then reset the counters.
   // Totals are in milliseconds so they can be read against window_ms directly:
@@ -3056,7 +3058,8 @@ void cmd_scan_networks(CommandEnvironment & env) {
       env.cout.print(",");
     }
     env.cout.println();
-    env.cout.printf(R"({"ssid": "%s", "rssi": %d, "encryption":%d})",WiFi.SSID(i).c_str(), WiFi.RSSI(i), (int)WiFi.encryptionType(i));
+    env.cout.printf(R"({"ssid": "%s", "rssi": %d, "encryption":%d, "bssid": "%s", "channel": %d})",
+      WiFi.SSID(i).c_str(), WiFi.RSSI(i), (int)WiFi.encryptionType(i), WiFi.BSSIDstr(i).c_str(), (int)WiFi.channel(i));
   }
   env.cout.println("]}");
 }
@@ -3080,7 +3083,7 @@ void do_ota_upgrade(bool upgrade_spiffs = false) {
   String ota_dir = preferences.getString(pref_ota_dir, default_ota_dir);
   preferences.end();
 
-  WiFi.begin(ssid.c_str(), password.c_str());
+  wifi_join_strongest(ssid, password);
 
   // Wait for connection to establish
   const uint32_t connect_timeout_ms = 30000;

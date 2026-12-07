@@ -104,6 +104,17 @@ const int wifi_port = 80;
 AsyncWebServer server(wifi_port);
 DNSServer dns_server;
 
+// Joins the strongest point with this network name. The core's default,
+// WIFI_FAST_SCAN, joins the first one it hears, which on a mesh (Google Wifi)
+// is often one across the house; sorting by signal only applies to a scan of
+// every channel. Both settings are static in the core, so they also hold for
+// its own reconnect after a drop.
+void wifi_join_strongest(const String & ssid, const String & password) {
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  WiFi.begin(ssid.c_str(), password.c_str());
+}
+
 class WifiTask {
 public:
   unsigned long connect_start_ms = 0;
@@ -240,7 +251,7 @@ void add_mdns_services()
         }
 
         if(ssid.length()) {
-          WiFi.begin(ssid.c_str(), password.c_str());
+          wifi_join_strongest(ssid, password);
         }
         current_state = status_connecting;
         server.begin();
@@ -261,9 +272,11 @@ void add_mdns_services()
           start_mdns_service();
           add_mdns_services();
           current_state = status_connected;
-          if(trace) log_out.print("wifi connected, web server started");
+          log_out.printf("wifi connected to %s channel %d, %d dBm, in %lu ms\n",
+            WiFi.BSSIDstr().c_str(), (int)WiFi.channel(), (int)WiFi.RSSI(), ms - connect_start_ms);
         } else {
-          if(ms - connect_start_ms > 5000) {
+          // An all-channel scan comes first (wifi_join_strongest).
+          if(ms - connect_start_ms > 15000) {
             if(trace) log_out.print("couldn't connect, trying again");
             //WiFi.disconnect();
             current_state = status_not_connected;
