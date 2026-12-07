@@ -139,8 +139,11 @@ public:
   static const int roam_below_dbm = -67;
   static const int roam_margin_db = 8;
   uint32_t moves = 0;                    // reported in statistics
+  static const uint32_t roam_scan_limit_ms = 15000;
   unsigned long connected_ms = 0;
   unsigned long last_roam_check_ms = 0;
+  unsigned long roam_scan_start_ms = 0;
+  bool roam_checked = false;             // since connecting
   bool roam_scanning = false;
   volatile bool moving = false;          // the move's own disconnect isn't a drop
 
@@ -239,17 +242,30 @@ void add_mdns_services()
   // roam_margin_db stronger.
   void roam(unsigned long ms) {
     if(!roam_scanning) {
-      if(ms - connected_ms < roam_first_ms || ms - last_roam_check_ms < roam_every_ms) return;
+      if(ms - connected_ms < roam_first_ms) return;
+      if(roam_checked && ms - last_roam_check_ms < roam_every_ms) return;
+      roam_checked = true;
       last_roam_check_ms = ms;
       if(WiFi.RSSI() >= roam_below_dbm) return;
-      if(WiFi.scanNetworks(true, false, false, 120, 0, ssid.c_str()) == WIFI_SCAN_FAILED) return;
+      if(WiFi.scanNetworks(true, false, false, 120, 0, ssid.c_str()) == WIFI_SCAN_FAILED) {
+        log_out.println("wifi check: couldn't start a scan");
+        return;
+      }
+      roam_scan_start_ms = ms;
       roam_scanning = true;
       return;
     }
     int16_t n = WiFi.scanComplete();
     if(n == WIFI_SCAN_RUNNING) return;
+    // The core reports a failure after 20x the per-channel time (2.4 s here),
+    // but a scan while connected keeps returning to its own channel and
+    // takes several seconds; its results still arrive. Wait for them.
+    if(n == WIFI_SCAN_FAILED && ms - roam_scan_start_ms < roam_scan_limit_ms) return;
     roam_scanning = false;
-    if(n < 0) return;   // failed: try again at the next check
+    if(n < 0) {
+      log_out.println("wifi check: the scan didn't finish");
+      return;
+    }
 
     String current = WiFi.BSSIDstr();
     int current_rssi = WiFi.RSSI();
@@ -258,6 +274,9 @@ void add_mdns_services()
       if(WiFi.SSID(i) != ssid || WiFi.BSSIDstr(i) == current) continue;
       if(best < 0 || WiFi.RSSI(i) > WiFi.RSSI(best)) best = i;
     }
+    log_out.printf("wifi check: %d dBm on %s; %d points with this name in %lu ms; strongest other %s (%d dBm)\n",
+      current_rssi, current.c_str(), (int)n, ms - roam_scan_start_ms,
+      best >= 0 ? WiFi.BSSIDstr(best).c_str() : "none", best >= 0 ? (int)WiFi.RSSI(best) : 0);
     if(best >= 0 && WiFi.RSSI(best) >= current_rssi + roam_margin_db) {
       uint8_t bssid[6];
       memcpy(bssid, WiFi.BSSID(best), sizeof(bssid));
@@ -329,7 +348,7 @@ void add_mdns_services()
           add_mdns_services();
           current_state = status_connected;
           connected_ms = ms;
-          last_roam_check_ms = ms;
+          roam_checked = false;
           moving = false;
           log_out.printf("wifi connected to %s channel %d, %d dBm, in %lu ms\n",
             WiFi.BSSIDstr().c_str(), (int)WiFi.channel(), (int)WiFi.RSSI(), ms - connect_start_ms);
