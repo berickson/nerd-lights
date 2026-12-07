@@ -4074,18 +4074,32 @@ Below stuff would be good for a config page
     }
     perf.render_us += micros() - draw_phase_us;
 
-    // Identify: full white every other quarter second, over whatever is
-    // showing. The frame is put back after it's sent, since some patterns
-    // build on the last frame. White still goes through the current limit.
+    // The current model the limit uses: 180 mA with nothing on, and 3 mA
+    // for each 50 of r + g + b.
+    const int base_current = 180; // mA with nothing turned on
+    const int max_sum_rgb = max(0, (max_current - base_current) * 50 / 3);
+    auto sum_of = [](const Color * p, uint16_t n) {
+      int sum = 0;
+      for (uint16_t i = 0; i < n; i++) sum += p[i].r + p[i].g + p[i].b;
+      return sum;
+    };
+
+    // Identify: white every other quarter second and off in between, over
+    // whatever is showing, so it stands out on any pattern. The white is a
+    // quarter of full (64), less if the power limit needs it. The frame is
+    // put back after it's sent, since some patterns build on the last frame.
     bool identify_showing = false;
     if (identify_until_ms) {
       if ((int32_t)(millis() - identify_until_ms) >= 0) {
         identify_until_ms = 0;
         std::vector<Color>().swap(identify_saved);
-      } else if ((millis() / 250) % 2 == 0) {
+      } else {
         identify_saved.assign(leds.begin(), leds.begin() + led_count);
+        const bool on = (millis() / 250) % 2 == 0;
+        const int fits = led_count ? max_sum_rgb / (3 * led_count) : 0;
+        const uint8_t level = on ? (uint8_t)min(64, fits) : 0;
         for (uint16_t i = 0; i < led_count; i++) {
-          leds[i] = Color(255, 255, 255);
+          leds[i] = Color(level, level, level);
         }
         identify_showing = true;
       }
@@ -4094,18 +4108,17 @@ Below stuff would be good for a config page
     // enforce current limit
     draw_phase_us = micros();
     {
-      const int base_current = 180; // mA with nothing turned on
-      int max_sum_rgb = (max_current-base_current) * 50 / 3;
-      int sum_rgb = 0;
-      for (uint16_t i = 0; i < led_count; i++) {
-        Color p = leds[i];
-        sum_rgb += p.r + p.g + p.b;
-      }
-      const uint32_t estimated_ma = base_current + sum_rgb * 3 / 50;
+      const int sum_rgb = sum_of(leds.data(), led_count);
+
+      // Power statistics are the pattern's: while Identify shows, the frame
+      // it drew over.
+      const int pattern_sum = identify_showing ? sum_of(identify_saved.data(), led_count) : sum_rgb;
+      const uint32_t estimated_ma = base_current + pattern_sum * 3 / 50;
       if (estimated_ma > perf.peak_ma) perf.peak_ma = estimated_ma;
       perf.sum_ma += estimated_ma;
+      if (pattern_sum > max_sum_rgb) ++perf.clipped;
+
       if(sum_rgb > max_sum_rgb) {
-        ++perf.clipped;
         for (uint16_t i = 0; i < led_count; i++) {
           Color p = leds[i];
           p.r = mul_div(p.r, max_sum_rgb, sum_rgb);
