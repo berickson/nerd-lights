@@ -122,6 +122,22 @@ void put(Col *a, int n, float pos, const Col &c, float k = 1.0f);
 // Value noise at a Q16 coordinate (spec vn()).
 float value_noise(int64_t c);
 
+// Random events, as the originals spawned them: about `count` live at once, each
+// lasting dur_ms, so one starts every dur_ms / count on average. Event k starts
+// at a hashed moment (from seed and salt) inside slot k, with all times scaled
+// by count to stay integer. Calls draw(k, elapsed_ms) for events still running
+// at t_ms, oldest first. Used by Twinkle, Explosion and Fireflies.
+template <typename F>
+void for_events(uint32_t seed, int64_t t_ms, int count, int dur_ms, int64_t from_ms, uint32_t salt, F draw) {
+  if (count <= 0) return;
+  int64_t now = t_ms * count;
+  for (int64_t k = floor_div(from_ms * count, dur_ms) - 1; k <= floor_div(now, dur_ms); k++) {
+    int64_t start = k * dur_ms + ftoi_floor(hh(seed, k, salt) * (float)dur_ms);
+    float elapsed = (float)(now - start) / (float)count;
+    if (start <= now) draw(k, elapsed);
+  }
+}
+
 }  // namespace nl
 
 struct nl_program : nl::Program {};

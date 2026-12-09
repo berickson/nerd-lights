@@ -43,6 +43,14 @@ static nl_effect_config &motion(nl_config &c, float speed, float swing, float sm
   return fx;
 }
 
+// Fireflies with its defaults over a black Normal; returns the effect's index.
+static int fireflies(nl_config &c) {
+  nl_config_defaults(&c, NL_BASE_NORMAL);
+  c.n_colors = 1;
+  c.colors[0] = nl_rgb{0, 0, 0};
+  return nl_config_add_effect(&c, NL_FX_FIREFLIES);
+}
+
 static const Vector VECTORS[] = {
   {"normal_36", 36, T_2026, 30, 33, 0, 0, [](nl_config &c) {
      nl_config_defaults(&c, NL_BASE_NORMAL); colors(c, 3); }},
@@ -123,6 +131,16 @@ static const Vector VECTORS[] = {
      nl_config_defaults(&c, NL_BASE_EXPLOSION); colors(c, 1); }},
   {"strobe_one_color_10", 10, T_2026, 60, 50, 0, 0, [](nl_config &c) {
      nl_config_defaults(&c, NL_BASE_STROBE); colors(c, 1); c.params[0] = 5; }},
+  // Fireflies (the original firmware's), over a dark pattern
+  {"fireflies_default_300", 300, T_2026, 120, 100, 0, 0, [](nl_config &c) {
+     fireflies(c); }},
+  {"fireflies_drift_300", 300, T_2026, 120, 100, 0, 0, [](nl_config &c) {
+     int k = fireflies(c); nl_config_set_effect_param(&c, k, 1, 10); }},
+  {"fireflies_glow3_colors_300", 300, T_2026, 120, 100, 0, 0, [](nl_config &c) {
+     int k = fireflies(c); nl_config_set_effect_param(&c, k, 2, 3);
+     nl_config_set_effect_color(&c, k, NL_COLOR_PATTERN, 0, 0, 0); colors(c, 3); }},
+  {"fireflies_short_9", 9, T_2026, 60, 250, 0, 0, [](nl_config &c) {
+     int k = fireflies(c); nl_config_set_effect_param(&c, k, 1, 20); }},
   // Output gamma, as the controllers run it
   {"gamma_before_lava_100", 100, T_2026, 60, 250, 0, 0, [](nl_config &c) {
      nl_config_defaults(&c, NL_BASE_LAVA_LAMP); colors(c, 2); c.brightness = 49; }, 0, 2.2f, 0},

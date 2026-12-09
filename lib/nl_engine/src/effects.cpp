@@ -190,24 +190,58 @@ static void rainbow_sweep_apply(const Program &, const FxRun &f, int i, Col &v) 
 // ============================================================ Scenes (frame effects)
 
 // --- Fireflies ---
+// The original firmware's fireflies (2020): black plus dim yellow in twinkle
+// mode. `amount`% of the pixels (at most 100) glow at once, each rising and
+// fading over `glow` s in one spot, and a pixel never glows twice at once. With
+// `drift`, each one glides at 50-100% of that speed, either way, while it glows.
 static const nl_param_def FIREFLIES_PARAMS[] = {
-  {"count", "Fireflies", 1, 30, 1, "", 10},
+  {"amount", "Fireflies", 1, 100, 1, "%", 30},
+  {"drift", "Drift", 0, 20, 1, "px/s", 0},
+  {"glow", "Glow", 0.5f, 3, 0.1f, "s", 1},
 };
+
+// Light at a fractional position, split between its two pixels.
+static void put_between(Col *a, int n, float x, const Col &c, float k) {
+  int i = ftoi_floor(x);
+  float fr = x - (float)i;
+  put(a, n, (float)i, c, k * (1.0f - fr));
+  put(a, n, (float)(i + 1), c, k * fr);
+}
 
 static void fireflies_frame(const Program &p, FxRun &f, Col *a) {
   const int n = p.n;
-  Col c = f.n_colors ? fpal(f, 0) : col(200, 255, 60);
-  int64_t tn = scale_q16(f.t_ms, 15, 100000);   // t * 0.15
-  for (int j = 0; j < fpi(f, 0); j++) {
-    float x = (float)n * value_noise(tn + (int64_t)j * 137 * Q16 / 10);
-    int64_t period = 2000 + ftoi_floor(hf(f, j, 7) * 3000.0f);
-    float ph = (float)floor_mod(f.t_ms, period) / (float)period + hf(f, j, 8);
-    if (ph >= 1.0f) ph -= 1.0f;
-    float k = ph < 0.25f ? sin_pi(ph / 0.25f) : 0.0f;
-    put(a, n, x, c, k);
-    put(a, n, x - 1.0f, c, k * 0.25f);
-    put(a, n, x + 1.0f, c, k * 0.25f);
-  }
+  int count = (int)((float)n * fp(f, 0) / 100.0f);
+  if (count < 1) count = 1;   // short zones: at least one
+  if (count > 100) count = 100;
+  const float drift = fp(f, 1);
+  const int dur = roundi(fp(f, 2) * 1000.0f);
+  const float half = (float)dur * 0.5f;
+  // Skip a start pixel still glowing, as the original did: replay two flashes'
+  // worth to know which were kept.
+  struct Live { int pixel; float end; };
+  Live live[128];
+  int nl = 0;
+  for_events(f.seed, f.t_ms, count, dur, f.t_ms - 2 * dur, 50, [&](int64_t k, float elapsed) {
+    float start = -elapsed;
+    int w = 0;
+    for (int j = 0; j < nl; j++)
+      if (live[j].end > start) live[w++] = live[j];
+    nl = w;
+    int pixel = ftoi_floor(hf(f, k, 51) * (float)n);
+    for (int j = 0; j < nl; j++)
+      if (live[j].pixel == pixel) return;
+    if (nl >= 100) return;
+    live[nl++] = {pixel, start + (float)dur};
+    if (elapsed >= (float)dur) return;
+    Col c = fpal(f, ftoi_floor(hf(f, k, 52) * (float)(f.n_colors ? f.n_colors : 1)));
+    float level = 1.0f - absf(elapsed - half) / half;
+    float x = (float)pixel;
+    if (drift > 0.0f) {
+      float speed = drift * (0.5f + 0.5f * hf(f, k, 53));
+      x += (hf(f, k, 54) < 0.5f ? -speed : speed) * elapsed / 1000.0f;
+    }
+    put_between(a, n, x, c, level);
+  });
 }
 
 // Events every 60 / rate s: the first event to draw, and seconds since event k.
@@ -591,7 +625,7 @@ const EffectDef EFFECTS[NL_FX_COUNT] = {
   {"Rainbow sweep", "Atmosphere", "An occasional rainbow wipe passes over.",
    0, RAINBOW_SWEEP_PARAMS, COUNT(RAINBOW_SWEEP_PARAMS), nullptr,
    APPLY(rainbow_sweep_prepare, rainbow_sweep_apply)},
-  {"Fireflies", "Scenes", "Tiny lights wander and blink, each on its own rhythm.",
+  {"Fireflies", "Scenes", "Lights glow and fade at random spots, like fireflies on a summer night.",
    F_TINTS, FIREFLIES_PARAMS, COUNT(FIREFLIES_PARAMS), "#c8ff3c", FRAME_FX(fireflies_frame)},
   {"Fireworks", "Scenes", "Rockets climb from pixel 0, burst, and their sparks rain down.",
    F_TINTS, FIREWORKS_PARAMS, COUNT(FIREWORKS_PARAMS), nullptr, FRAME_FX(fireworks_frame)},

@@ -31,6 +31,10 @@ lightning_storm_100 4196c61b
 twinkle_short_9 5af052e4
 explosion_short_9 8e00ef79
 strobe_one_color_10 0c34f2dd
+fireflies_default_300 9d64226c
+fireflies_drift_300 fae78ad6
+fireflies_glow3_colors_300 51e70842
+fireflies_short_9 a8f93f89
 gamma_before_lava_100 b582dbd2
 gamma_after_breathe_36 c56ff6b0
 linear_after_fire_36 a5f0f4ab
@@ -66,7 +70,7 @@ fx_pulse_36 a0a072c2
 fx_heartbeat_36 70eba84b
 fx_wave_36 f0140c0f
 fx_rainbow_sweep_36 0e8688ec
-fx_fireflies_36 0ca59990
+fx_fireflies_36 2c1833e1
 fx_fireworks_36 44b1dc3b
 fx_rain_ripples_36 8a712173
 fx_traffic_36 7b5f05b3

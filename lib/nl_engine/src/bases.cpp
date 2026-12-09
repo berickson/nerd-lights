@@ -221,21 +221,6 @@ static void meteor_row(const Program &p, int64_t x0q, int count, Col *out) {
 // Background of the originals that use one: the first color when there are two or more.
 static Col background(const Program &p) { return p.raw_colors >= 2 ? p.colors[0] : BLACK; }
 
-// Random events, as the originals spawned them: about `count` live at once, each
-// lasting dur_ms, so one starts every dur_ms / count on average. Event k starts
-// at a hashed moment inside slot k, with all times scaled by count to stay
-// integer. Calls draw(k, elapsed_ms) for events still running at t_ms, oldest first.
-template <typename F>
-static void for_events(int64_t t_ms, int count, int dur_ms, int64_t from_ms, uint32_t salt, F draw) {
-  if (count <= 0) return;
-  int64_t now = t_ms * count;
-  for (int64_t k = floor_div(from_ms * count, dur_ms) - 1; k <= floor_div(now, dur_ms); k++) {
-    int64_t start = k * dur_ms + ftoi_floor(hb(k, salt) * (float)dur_ms);
-    float elapsed = (float)(now - start) / (float)count;
-    if (start <= now) draw(k, elapsed);
-  }
-}
-
 // --- Twinkle (original firmware) ---
 // `amount`% of the pixels twinkle at once (at most 100), each for a second. With
 // two or more colors the first is the background and the others twinkle.
@@ -256,7 +241,7 @@ static void twinkle_frame(Program &p, Col *a) {
   Live live[128];
   int nl = 0;
   const float now = 0.0f;   // elapsed times below are relative to t_ms
-  for_events(p.t_ms, count, 1000, p.t_ms - 2000, 40, [&](int64_t k, float elapsed) {
+  for_events(BASE_SEED, p.t_ms, count, 1000, p.t_ms - 2000, 40, [&](int64_t k, float elapsed) {
     float start = now - elapsed;
     int w = 0;
     for (int j = 0; j < nl; j++)
@@ -288,7 +273,7 @@ static void explosion_frame(Program &p, Col *a) {
   int count = (int)((float)n * bp(p, 0) / 100.0f);
   if (count < 1 && bp(p, 0) > 0.0f) count = 1;   // short zones: the original rounded down to none
   if (count > 100) count = 100;
-  for_events(p.t_ms, count, 1000, p.t_ms - 1000, 43, [&](int64_t k, float elapsed) {
+  for_events(BASE_SEED, p.t_ms, count, 1000, p.t_ms - 1000, 43, [&](int64_t k, float elapsed) {
     if (elapsed >= 1000.0f) return;
     int center = ftoi_floor(hb(k, 44) * (float)n);
     int R = 5 + ftoi_floor(hb(k, 45) * 10.0f);
