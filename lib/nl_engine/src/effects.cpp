@@ -656,6 +656,9 @@ const EffectDef EFFECTS[NL_FX_COUNT] = {
    0, GLITCH_PARAMS, COUNT(GLITCH_PARAMS), nullptr, APPLY(glitch_prepare, glitch_apply)},
   {"Earthquake", "Spooky", "Every so often the lights shake.",
    F_MOVES, EARTHQUAKE_PARAMS, COUNT(EARTHQUAKE_PARAMS), nullptr, MOVES(earthquake_prepare)},
+  // Flips the finished frame in nl_program_render, after every other effect.
+  {"Reverse", "Movement", "Runs the whole look from the other end of the strip.",
+   F_MOVES, nullptr, 0, nullptr, MOVES(nullptr)},
 };
 
 }  // namespace nl

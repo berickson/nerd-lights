@@ -13,6 +13,8 @@ tetris_36 b6b14421
 tetris_fast_300 4b3378ae
 tetris_jump_36 3fe5004f
 tetris_1px f5f061d8
+tetris_reverse_36 77a3754e
+motion_sparkle_reverse_37 36db8b4c
 tetris_bg_white_red_36 e089d62a
 tetris_bg_only_36 c684ac33
 tetris_bg_black_block_36 757b7d29
@@ -89,3 +91,4 @@ fx_spooky_eyes_36 f638b63a
 fx_brownout_36 8b63ca52
 fx_glitch_36 27479900
 fx_earthquake_36 9954b7fb
+fx_reverse_36 018d7f95

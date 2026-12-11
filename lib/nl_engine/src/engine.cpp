@@ -5,6 +5,8 @@
 //   3. Other effects apply top to bottom; frame effects composite over the
 //      pattern by their own brightness.
 //   4. Brightness multiplies, and each channel rounds to a byte.
+//   5. Reverse flips the finished frame end to end (each copy flips again), so
+//      the look runs as if the zone were mounted the other way round.
 //
 // Without Mirror every pixel moves by the same amount, so a whole row of base
 // samples is taken at once (n + 1 of them with anti-aliasing, shared by
@@ -228,7 +230,7 @@ extern "C" void nl_program_render(nl_program *pp, int64_t t_ms, uint8_t *rgb) {
 
   int64_t delta = 0;
   float aa = -1.0f;
-  bool mirror = false;
+  bool mirror = false, reverse = false;
   for (int k = 0; k < p.n_fx; k++) {
     FxRun &f = p.fx[k];
     bool moves = f.def->flags & F_MOVES;
@@ -241,6 +243,8 @@ extern "C" void nl_program_render(nl_program *pp, int64_t t_ms, uint8_t *rgb) {
     if (!moves) continue;
     if (f.cfg->type == NL_FX_MIRROR) {
       mirror = true;
+    } else if (f.cfg->type == NL_FX_REVERSE) {
+      reverse = !reverse;
     } else {
       delta += f.s.i[0];
       if (f.cfg->type == NL_FX_MOTION) aa = f.s.f[0];
@@ -266,6 +270,8 @@ extern "C" void nl_program_render(nl_program *pp, int64_t t_ms, uint8_t *rgb) {
         if (f.cfg->type == NL_FX_MIRROR) {
           int64_t d = xq - half;
           xq = half - (d < 0 ? -d : d);
+        } else if (f.cfg->type == NL_FX_REVERSE) {
+          // applied to the finished frame below
         } else {
           xq += f.s.i[0];
         }
@@ -311,6 +317,14 @@ extern "C" void nl_program_render(nl_program *pp, int64_t t_ms, uint8_t *rgb) {
       uint32_t light = table ? table[roundi(x * (4095.0f / 255.0f))] : (uint32_t)roundi(x * 257.0f);
       o[c] = (uint8_t)((light * light_scale + 12850) / 25700);
     }
+  }
+  if (reverse) {
+    for (int i = 0, j = n - 1; i < j; i++, j--)
+      for (int c = 0; c < 3; c++) {
+        uint8_t t = rgb[i * 3 + c];
+        rgb[i * 3 + c] = rgb[j * 3 + c];
+        rgb[j * 3 + c] = t;
+      }
   }
 }
 

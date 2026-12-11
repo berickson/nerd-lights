@@ -76,6 +76,7 @@ enum nl_effect_id {
   NL_FX_BROWNOUT,
   NL_FX_GLITCH,
   NL_FX_EARTHQUAKE,
+  NL_FX_REVERSE,
   NL_FX_COUNT
 };
 

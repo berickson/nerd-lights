@@ -84,6 +84,14 @@ static const Vector VECTORS[] = {
      nl_config_defaults(&c, NL_BASE_TETRIS); colors(c, 2); c.seed = 77; motion(c, 7, 0, 100); }},
   {"tetris_1px", 1, T_2026, 300, 33, 0, 0, [](nl_config &c) {
      nl_config_defaults(&c, NL_BASE_TETRIS); c.seed = 78; }},
+  // Reverse: the finished frame end to end (Tetris drops toward the far end).
+  {"tetris_reverse_36", 36, T_2026, 600, 33, 0, 0, [](nl_config &c) {
+     nl_config_defaults(&c, NL_BASE_TETRIS); colors(c, 3); c.seed = 75;
+     nl_config_add_effect(&c, NL_FX_REVERSE); }},
+  // Reverse with Motion and an effect after it, at gamma 2.2; odd length.
+  {"motion_sparkle_reverse_37", 37, T_2026, 60, 33, 0, 0, [](nl_config &c) {
+     nl_config_defaults(&c, NL_BASE_NORMAL); colors(c, 3); motion(c, 10, 0, 100);
+     nl_config_add_effect(&c, NL_FX_REVERSE); nl_config_add_effect(&c, NL_FX_SPARKLE); }, 0, 2.2f},
   // Background: white blocks land at once on a white well, only red falls.
   {"tetris_bg_white_red_36", 36, T_2026, 600, 33, 0, 0, [](nl_config &c) {
      nl_config_defaults(&c, NL_BASE_TETRIS); c.seed = 79; c.n_colors = 2;
