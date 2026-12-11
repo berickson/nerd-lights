@@ -4357,6 +4357,8 @@ static bool look_to_config(JsonObject look, nl_config &c, String &error) {
     c.n_colors = 0;
     for (JsonVariant v : look["colors"].as<JsonArray>())
         if (c.n_colors < NL_MAX_COLORS && parse_hex_color(v.as<const char *>(), c.colors[c.n_colors])) c.n_colors++;
+    // Optional; black (from nl_config_defaults) when absent or malformed.
+    parse_hex_color(look["background"] | (const char *)nullptr, c.background);
     for (JsonObject fx : look["effects"].as<JsonArray>()) {
         const char *type = fx["type"] | "";
         int t = -1;
@@ -4503,7 +4505,7 @@ static void engine_show_help(CommandEnvironment &env) {
         env.cout.println();
     }
     env.cout.println("any pattern: motion=<px/s> swing=<px> smooth=<%> bright=<1-100>");
-    env.cout.println("             colors=rrggbb,rrggbb,... (up to 8)");
+    env.cout.println("             colors=rrggbb,rrggbb,... (up to 8) bg=rrggbb (Tetris)");
     env.cout.println("engine_off goes back to normal rendering");
 }
 
@@ -4596,6 +4598,9 @@ void cmd_engine_show(CommandEnvironment &env) {
             c.effects[motion].params[i] = atof(value);
         } else if (key == "bright") {
             c.brightness = (uint8_t)constrain(atoi(value), 1, 100);
+        } else if (key == "bg") {
+            uint32_t v = strtoul(value, nullptr, 16);
+            c.background = nl_rgb{(uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v};
         } else if (key == "colors") {
             c.n_colors = 0;
             for (const char *h = value; *h && c.n_colors < NL_MAX_COLORS;) {

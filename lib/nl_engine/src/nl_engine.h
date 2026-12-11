@@ -106,6 +106,8 @@ typedef struct {
   uint8_t n_effects;
   uint8_t brightness;     // 1-100
   uint32_t seed;          // per zone; the host passes the zone id
+  nl_rgb background;      // bases with a background (Tetris); black by default.
+                          // Drawn at most a quarter of full white's light.
 } nl_config;
 
 typedef struct {
@@ -172,6 +174,7 @@ void nl_config_set_colors(nl_config *cfg, uint8_t n);
 void nl_config_set_color(nl_config *cfg, uint8_t j, uint8_t r, uint8_t g, uint8_t b);
 void nl_config_set_brightness(nl_config *cfg, uint8_t brightness);
 void nl_config_set_seed(nl_config *cfg, uint32_t seed);
+void nl_config_set_background(nl_config *cfg, uint8_t r, uint8_t g, uint8_t b);
 // Appends an effect with its defaults; returns its index, or -1 when full.
 int nl_config_add_effect(nl_config *cfg, uint16_t type);
 void nl_config_set_effect_param(nl_config *cfg, uint8_t k, uint8_t i, float v);

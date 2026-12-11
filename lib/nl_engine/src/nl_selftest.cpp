@@ -84,6 +84,24 @@ static const Vector VECTORS[] = {
      nl_config_defaults(&c, NL_BASE_TETRIS); colors(c, 2); c.seed = 77; motion(c, 7, 0, 100); }},
   {"tetris_1px", 1, T_2026, 300, 33, 0, 0, [](nl_config &c) {
      nl_config_defaults(&c, NL_BASE_TETRIS); c.seed = 78; }},
+  // Background: white blocks land at once on a white well, only red falls.
+  {"tetris_bg_white_red_36", 36, T_2026, 600, 33, 0, 0, [](nl_config &c) {
+     nl_config_defaults(&c, NL_BASE_TETRIS); c.seed = 79; c.n_colors = 2;
+     c.colors[0] = nl_rgb{255, 255, 255}; c.colors[1] = nl_rgb{255, 0, 0};
+     c.background = nl_rgb{255, 255, 255}; }},
+  // Every color is the background: a steady background, no flashes.
+  {"tetris_bg_only_36", 36, T_2026, 120, 33, 0, 0, [](nl_config &c) {
+     nl_config_defaults(&c, NL_BASE_TETRIS); c.seed = 80; c.n_colors = 1;
+     c.colors[0] = nl_rgb{255, 255, 255}; c.background = nl_rgb{255, 255, 255}; }},
+  // No background set: black blocks land at once instead of falling unseen.
+  {"tetris_bg_black_block_36", 36, T_2026, 600, 33, 0, 0, [](nl_config &c) {
+     nl_config_defaults(&c, NL_BASE_TETRIS); c.seed = 81; c.n_colors = 2;
+     c.colors[0] = nl_rgb{0, 0, 0}; c.colors[1] = nl_rgb{0, 255, 255}; }},
+  // A red background is capped at 75% light, and the red blocks with it.
+  {"tetris_bg_red_36", 36, T_2026, 600, 33, 0, 0, [](nl_config &c) {
+     nl_config_defaults(&c, NL_BASE_TETRIS); c.seed = 82; c.n_colors = 2;
+     c.colors[0] = nl_rgb{255, 0, 0}; c.colors[1] = nl_rgb{255, 255, 255};
+     c.background = nl_rgb{255, 0, 0}; }, 0, 2.2f},
   // Phase 2 special cases (the loops in nl_selftest add one vector per base and effect)
   {"stack_fire_300", 300, T_2026, 120, 250, 0, 0, [](nl_config &c) {
      nl_config_defaults(&c, NL_BASE_FIRE); colors(c, 3); c.brightness = 60; c.seed = 80;

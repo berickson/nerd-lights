@@ -590,7 +590,9 @@ static void aurora_frame(Program &p, Col *a) {
 
 // --- Tetris ---
 // Pixel 0 is the bottom of the well. Blocks drop from the far end and stack;
-// when the stack nears the top it flashes and clears.
+// when the stack nears the top it flashes and clears. The well is the
+// background color; a block in that color couldn't be seen falling, so it
+// lands at once.
 static const nl_param_def TETRIS_PARAMS[] = {
   {"speed", "Drop speed", 5, 150, 1, "px/s", 50},
   {"minSize", "Smallest block", 1, 20, 1, "px", 2},
@@ -605,6 +607,7 @@ struct TetrisState {
   bool has_blk;
   int32_t blk_pos, blk_len;
   uint8_t blk_c;
+  bool any_visible;       // some color differs from the background
   uint8_t stack[1];       // n + 20 entries: color index << 1 | dim
 };
 
@@ -621,21 +624,36 @@ static uint32_t tetris_bytes(const Program &p) {
   return (uint32_t)sizeof(TetrisState) + p.n + 20;
 }
 
+// The next block that can be seen falling. Blocks in the background color
+// before it go straight onto the stack, and if they fill it the clear starts.
 static void tetris_new_block(Program &p, TetrisState &s) {
   int lo = tetris_lo(p), hi = tetris_hi(p);
-  s.has_blk = true;
-  s.blk_pos = p.n;
-  s.blk_len = lo + (int32_t)p.rng.below((uint32_t)(hi - lo + 1));
-  s.blk_c = (uint8_t)(s.k++ % p.n_colors);
+  for (;;) {
+    s.has_blk = true;
+    s.blk_pos = p.n;
+    s.blk_len = lo + (int32_t)p.rng.below((uint32_t)(hi - lo + 1));
+    s.blk_c = (uint8_t)(s.k++ % p.n_colors);
+    if (!same_as_background(p, s.blk_c)) return;
+    for (int j = 0; j < s.blk_len; j++) s.stack[s.stack_len++] = (uint8_t)(s.blk_c << 1);
+    if (s.stack_len >= p.n - hi) {
+      s.has_blk = false;
+      s.clear_ms = 1200;
+      return;
+    }
+  }
 }
 
 static void tetris_init(Program &p) {
   TetrisState &s = *(TetrisState *)p.state;
-  tetris_new_block(p, s);
+  for (int j = 0; j < p.n_colors; j++)
+    if (!same_as_background(p, j)) s.any_visible = true;
+  // Every color is the background: nothing would show, so just the background.
+  if (s.any_visible) tetris_new_block(p, s);
 }
 
 static void tetris_step(Program &p) {
   TetrisState &s = *(TetrisState *)p.state;
+  if (!s.any_visible) return;
   if (s.clear_ms > 0) {
     s.clear_ms -= NL_STEP_MS;
     if (s.clear_ms <= 0) s.stack_len = 0;
@@ -666,20 +684,30 @@ static Col stack_color(const Program &p, uint8_t code) {
   return (code & 1) ? scale(c, 0.55f) : c;
 }
 
+// Pixels are set, not added, so blocks cover the background.
+static inline void set_px(Col *a, int n, int i, const Col &c) {
+  if (i >= 0 && i < n) a[i] = c;
+}
+
 static void tetris_frame(Program &p, Col *a) {
   const TetrisState &s = *(const TetrisState *)p.state;
   int n = p.n;
+  for (int i = 0; i < n; i++) a[i] = p.bg;
+  // Blocks in the background color are part of it, drawn with the same cap.
+  auto stack_px = [&](uint8_t code) { return same_as_background(p, code >> 1) ? p.bg : stack_color(p, code); };
   if (s.clear_ms > 0) {
+    // The stack fills nearly the whole zone, so the flash is capped like a
+    // white background (25% light), not full white.
     bool on = ((s.clear_ms * 8) / 1000) % 2 == 0;
-    for (int i = 0; i < s.stack_len; i++)
-      put(a, n, (float)i, on ? WHITE : stack_color(p, s.stack[i]));
+    Col flash = cap_light(WHITE);
+    for (int i = 0; i < s.stack_len; i++) set_px(a, n, i, on ? flash : stack_px(s.stack[i]));
     return;
   }
-  for (int i = 0; i < s.stack_len; i++) put(a, n, (float)i, stack_color(p, s.stack[i]));
+  for (int i = 0; i < s.stack_len; i++) set_px(a, n, i, stack_px(s.stack[i]));
   if (s.has_blk) {
     Col c = p.colors[s.blk_c];
     for (int j = 0; j < s.blk_len; j++)
-      put(a, n, (float)(s.blk_pos + j), (j == 0 && s.blk_len > 1) ? scale(c, 0.55f) : c);
+      set_px(a, n, s.blk_pos + j, (j == 0 && s.blk_len > 1) ? scale(c, 0.55f) : c);
   }
 }
 
@@ -1008,8 +1036,9 @@ const BaseDef BASES[NL_BASE_COUNT] = {
    0, FIRE_PARAMS, COUNT(FIRE_PARAMS), STATELESS(fire_sample, fire_row, fire_prepare)},
   {"Tetris", "Games",
    "Pixel 0 is the bottom of the well. Blocks drop in from the far end and stack up; "
-   "when the stack reaches the top it flashes and clears.",
-   F_STATEFUL, TETRIS_PARAMS, COUNT(TETRIS_PARAMS),
+   "when the stack reaches the top it flashes and clears. Pick a background color; "
+   "blocks in that color appear in place.",
+   F_STATEFUL | F_BACKGROUND, TETRIS_PARAMS, COUNT(TETRIS_PARAMS),
    STATEFUL(tetris_frame, tetris_bytes, tetris_init, tetris_step)},
   {"Rainbow", "Classic", "The full spectrum. Add Motion to scroll it.",
    F_NO_COLORS, RAINBOW_PARAMS, COUNT(RAINBOW_PARAMS), STATELESS(rainbow_sample, rainbow_row, nullptr)},

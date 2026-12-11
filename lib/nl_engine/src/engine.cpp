@@ -53,6 +53,15 @@ static void *alloc(Program &p, uint32_t bytes) {
   return calloc(1, bytes);
 }
 
+namespace nl {
+Col cap_light(Col c) {
+  const float g = 2.2f;
+  float light = (powf_(c.r / 255.0f, g) + powf_(c.g / 255.0f, g) + powf_(c.b / 255.0f, g)) / 3.0f;
+  if (!(light > LIGHT_CAP)) return c;
+  return scale(c, powf_(LIGHT_CAP / light, 1.0f / g));
+}
+}  // namespace nl
+
 extern "C" nl_program *nl_program_create(const nl_config *in, uint16_t n_px) {
   if (n_px == 0 || n_px > NL_MAX_PIXELS) return nullptr;
   void *mem = calloc(1, sizeof(nl_program));
@@ -76,6 +85,7 @@ extern "C" nl_program *nl_program_create(const nl_config *in, uint16_t n_px) {
     p.colors[0] = col(255, 255, 255);
     p.n_colors = 1;
   }
+  p.bg = cap_light(to_col(p.cfg.background));
 
   bool ok = true;
   p.seed = hash32(p.cfg.seed, 0xba5e0000u + p.cfg.base);
@@ -368,6 +378,7 @@ extern "C" int nl_engine_describe(char *out, int out_size) {
     w.raw(","); w.key("stateful"); w.raw(b.flags & F_STATEFUL ? "true" : "false");
     w.raw(","); w.key("ownColors"); w.raw(b.flags & F_NO_COLORS ? "true" : "false");
     w.raw(","); w.key("warn"); w.raw(b.flags & F_WARN ? "true" : "false");
+    w.raw(","); w.key("background"); w.raw(b.flags & F_BACKGROUND ? "true" : "false");
     w.raw(","); w.params(b.params, b.n_params); w.raw("}");
   }
   w.raw("],\"effects\":[");
@@ -417,6 +428,9 @@ extern "C" void nl_config_set_color(nl_config *c, uint8_t j, uint8_t r, uint8_t 
 }
 extern "C" void nl_config_set_brightness(nl_config *c, uint8_t v) { c->brightness = v; }
 extern "C" void nl_config_set_seed(nl_config *c, uint32_t seed) { c->seed = seed; }
+extern "C" void nl_config_set_background(nl_config *c, uint8_t r, uint8_t g, uint8_t b) {
+  c->background = nl_rgb{r, g, b};
+}
 extern "C" int nl_config_add_effect(nl_config *c, uint16_t type) {
   if (c->n_effects >= NL_MAX_EFFECTS) return -1;
   nl_effect_defaults(&c->effects[c->n_effects], type);

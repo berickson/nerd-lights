@@ -10,8 +10,18 @@ enum {
   F_STATEFUL = 2,    // keeps state that advances in NL_STEP_MS steps
   F_WARN = 4,        // photosensitivity warning (Strobe)
   F_MOVES = 8,       // effect remaps the sample position (Motion, Mirror, Earthquake)
-  F_TINTS = 16       // effect draws in a color: its own default, or the pattern's (UI shows a color row)
+  F_TINTS = 16,      // effect draws in a color: its own default, or the pattern's (UI shows a color row)
+  F_BACKGROUND = 32  // base draws over nl_config.background (UI shows a Background row)
 };
+
+// The most light a large area of white may give: a quarter of full white, as
+// the controllers' Identify blink uses, so a whole strand stays well under its
+// power limit.
+const float LIGHT_CAP = 0.25f;
+// c scaled down, if needed, so its light (the three channels after gamma 2.2,
+// added up) is at most LIGHT_CAP of full white's. White comes out at 25% light
+// (about 136 as a screen value); colors that give less light dim less.
+Col cap_light(Col c);
 
 struct Program;
 struct FxRun;
@@ -85,6 +95,7 @@ struct Program {
   Col colors[NL_MAX_COLORS];
   uint8_t n_colors;       // at least 1: no colors means white
   uint8_t raw_colors;     // the count the zone really has
+  Col bg;                 // cfg.background, capped by cap_light
   const BaseDef *base;
   uint32_t seed;          // stateful base seed, from the zone
   Rng rng;
@@ -108,6 +119,12 @@ inline float bp(const Program &p, int i) { return p.cfg.params[i]; }
 inline float fp(const FxRun &f, int i) { return f.cfg->params[i]; }
 inline int bpi(const Program &p, int i) { return roundi(p.cfg.params[i]); }
 inline int fpi(const FxRun &f, int i) { return roundi(f.cfg->params[i]); }
+// Color j of the pattern exactly as chosen (white when there are none), for
+// comparing with the background before any cap.
+inline bool same_as_background(const Program &p, int j) {
+  nl_rgb c = p.raw_colors ? p.cfg.colors[j] : nl_rgb{255, 255, 255};
+  return c.r == p.cfg.background.r && c.g == p.cfg.background.g && c.b == p.cfg.background.b;
+}
 inline const Col &pal(const Program &p, int64_t j) {
   int L = p.n_colors;
   return p.colors[(int)(((j % L) + L) % L)];
