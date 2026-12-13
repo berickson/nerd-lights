@@ -3056,7 +3056,12 @@ void handle_settings_setpoint(byte* message, unsigned int length) {
   }
 
   String message_id = doc["id"] | "";
-  if (message_id.length() == 0 || message_id == last_settings_setpoint_id) {
+  // Our own setpoints only repeat what is already saved here. Skip them all,
+  // not just the last: an older one echoed late (max_current, then name, in
+  // USB setup) would undo the newer change.
+  String own_prefix = "controller_" + String(mqtt_client_id) + "_";
+  if (message_id.length() == 0 || message_id == last_settings_setpoint_id ||
+      message_id.startsWith(own_prefix)) {
     return;
   }
 
