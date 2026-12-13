@@ -38,7 +38,12 @@ const char * pref_do_ota_spiffs_on_boot = "ota_spiffs";
 // Directory on the server holding firmware.bin and spiffs.bin. Saved
 // because the upgrade spans two reboots (firmware, then SPIFFS).
 const char * pref_ota_dir = "ota_dir";
+// A board other than the Heltec sets NL_OTA_DIR to its own files.
+#if defined(NL_OTA_DIR)
+const char * default_ota_dir = NL_OTA_DIR;
+#else
 const char * default_ota_dir = "/updates/heltec-esp32";
+#endif
 
 // Which deployment this controller belongs to, saved as host[:port]. MQTT
 // uses host:port; OTA uses the same host over HTTP on port 80, where nginx
@@ -2053,6 +2058,11 @@ void cmd_status(CommandEnvironment &env)
 
   o.print("\"firmware_version\":\"" FIRMWARE_VERSION );
   o.println("\",");
+#if defined(NL_BOARD)
+  // A board other than the Heltec says which, so the server never sends it
+  // the Heltec's firmware. The Heltec sends no board.
+  o.println("\"board\":\"" NL_BOARD "\",");
+#endif
 
   o.print("\"brightness\":");
   o.print(brightness);
@@ -2207,6 +2217,9 @@ void publish_statistics() {
   statistics["bytes_free"] = ESP.getFreeHeap();
   statistics["ip_address"] = WiFi.localIP().toString();
   statistics["firmware_version"] = FIRMWARE_VERSION;
+#if defined(NL_BOARD)
+  statistics["board"] = NL_BOARD;
+#endif
   statistics["wifi_rssi"] = WiFi.RSSI();
   statistics["uptime_seconds"] = millis()/1000;
   // Patterns run on NTP time once it is set (engine_time_ms); before that, on uptime.
