@@ -2139,7 +2139,10 @@ void cmd_status(CommandEnvironment &env)
 }
 
 void cmd_name(CommandEnvironment &env) {
-  if (env.args.getParamCount() != 1) {
+  // One word, or one quoted name with spaces. getParamCount() can't tell:
+  // it misses an unquoted last word but counts a quoted one twice
+  // (name "S3 Super" gave 2, so USB setup lost every name with a space).
+  if (env.args.getCmdParam(1) == nullptr || env.args.getCmdParam(2) != nullptr) {
     env.cout.printf("Failed - requires a single parameter for name");
     return;
   }
