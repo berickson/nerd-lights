@@ -99,7 +99,12 @@ union Color {
 #define NL_PIN_STRAND 5
 #endif
 const int pin_strand_1 = NL_PIN_STRAND;
-const int pin_white_led = 25;
+// The Heltec's white on-board LED shows the power limit at work. A board
+// without one (GPIO 25 doesn't exist on the ESP32-S3) sets it to -1.
+#if !defined(NL_PIN_WHITE_LED)
+#define NL_PIN_WHITE_LED 25
+#endif
+const int pin_white_led = NL_PIN_WHITE_LED;
 const int max_led_count = 1000;
 int led_count = 10;
 int max_current = 500;
@@ -2220,6 +2225,12 @@ void publish_statistics() {
 #if defined(NL_BOARD)
   statistics["board"] = NL_BOARD;
 #endif
+#if defined(NL_CHIP_TEMP)
+  // The chip's own sensor, in C, one decimal (the ESP32-S3's is calibrated;
+  // the original ESP32's is not, so the Heltec doesn't report it).
+  statistics["chip_c"] = round(temperatureRead() * 10) / 10.0;
+  statistics["cpu_mhz"] = getCpuFrequencyMhz();
+#endif
   statistics["wifi_rssi"] = WiFi.RSSI();
   statistics["uptime_seconds"] = millis()/1000;
   // Patterns run on NTP time once it is set (engine_time_ms); before that, on uptime.
@@ -3190,6 +3201,10 @@ const uint8_t gamma8[] = {
   215,218,220,223,225,228,231,233,236,239,241,244,247,249,252,255 };
 
 void setup() {
+#if defined(NL_CPU_MHZ)
+  // A slower clock where rendering has room to spare, for less heat.
+  setCpuFrequencyMhz(NL_CPU_MHZ);
+#endif
   Serial.begin(921600);
   log_out.println();
   log_out.println("booting Nerdlights");
@@ -3217,8 +3232,10 @@ void setup() {
     }
   }
 
-  pinMode(pin_white_led, OUTPUT);
-  digitalWrite(pin_white_led, LOW);
+  if (pin_white_led >= 0) {
+    pinMode(pin_white_led, OUTPUT);
+    digitalWrite(pin_white_led, LOW);
+  }
 
   esp32_common_setup();
   // read preferences
@@ -4161,9 +4178,9 @@ Below stuff would be good for a config page
         // The white on-board LED is used to indicate overload
         // condition.
         // white=overloaded.
-        digitalWrite(pin_white_led, HIGH);
+        if (pin_white_led >= 0) digitalWrite(pin_white_led, HIGH);
       } else {
-        digitalWrite(pin_white_led, LOW);
+        if (pin_white_led >= 0) digitalWrite(pin_white_led, LOW);
       }
     }
     perf.limit_us += micros() - draw_phase_us;

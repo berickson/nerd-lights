@@ -356,6 +356,13 @@ void add_mdns_services()
         }
         if (wifi_status == WL_CONNECTED) {
           WiFi.softAPdisconnect(true);
+#if defined(NL_WIFI_MODEM_SLEEP)
+          // With the setup access point gone, the radio can sleep between
+          // the router's beacons: much less heat, replies up to a beacon
+          // interval later. Firmware downloads still keep it awake
+          // (WiFi.setSleep(false) in the upgrade).
+          esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+#endif
           configTime(-8*60*60, 1*60*60, "pool.ntp.org");
           tcpip_adapter_set_hostname(TCPIP_ADAPTER_IF_STA, "nerdlights");
           start_mdns_service();
