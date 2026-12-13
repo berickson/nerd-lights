@@ -90,7 +90,10 @@ union Color {
 
 
 // globals
-const int pin_strand_1 = 5 ;
+#if !defined(NL_PIN_STRAND)
+#define NL_PIN_STRAND 5
+#endif
+const int pin_strand_1 = NL_PIN_STRAND;
 const int pin_white_led = 25;
 const int max_led_count = 1000;
 int led_count = 10;
@@ -179,10 +182,23 @@ void init_pattern_system();
 void publish_pattern_definitions();
 void render_with_pattern_system();
 
-//#define use_fastled
+// FastLED drives the strand on boards the original driver doesn't support
+// (it writes the original ESP32's RMT directly), such as the ESP32-S3.
+#if defined(NL_USE_FASTLED)
+#define use_fastled
+#endif
 #if defined(use_fastled)
 #include <FastLED.h>
-CRGB fast_leds[1000];
+CRGB fast_leds[max_led_count];
+CLEDController *fast_controller = nullptr;
+// Added once; a light-count change resizes it. The bytes go out as the
+// original driver sends them, R, G, B: no FastLED brightness, dithering or
+// color correction (the engine's power limit is already applied).
+void fast_leds_begin() {
+  fast_controller = &FastLED.addLeds<WS2812, pin_strand_1, RGB>(fast_leds, led_count);
+  fast_controller->setDither(DISABLE_DITHER);
+  FastLED.setBrightness(255);
+}
 #else
 #include "esp32_digital_led_lib.h"
 strand_t STRANDS[] = {{.rmtChannel = 2,
@@ -2872,7 +2888,7 @@ String apply_led_count(int v) {
   preferences.putInt("led_count", led_count);
   preferences.end();
 #if defined(use_fastled)
-  FastLED.addLeds<WS2812, pin_strand_1, RGB>(fast_leds, led_count);
+  fast_controller->setLeds(fast_leds, led_count);
 #else
   digitalLeds_resetPixels(strands, STRANDCNT);
   digitalLeds_removeStrands(strands, STRANDCNT);
@@ -3198,7 +3214,7 @@ void setup() {
   is_tree = preferences.getBool("is_tree", false);
   led_count = preferences.getInt("led_count", 50);
 #if defined(use_fastled)
-  FastLED.addLeds<WS2812, pin_strand_1, RGB>(fast_leds, led_count);
+  fast_leds_begin();
 #else
   STRANDS[0].numPixels = led_count;  
 #endif
