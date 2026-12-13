@@ -1,5 +1,7 @@
 #include <Arduino.h>
+#if !defined(NL_NO_DISPLAY)
 #include "SSD1306Wire.h"
+#endif
 #include "WiFi.h"
 #include "Preferences.h"
 #include "StringStream.h"
@@ -32,7 +34,19 @@ const int pin_oled_sda = 4;
 const int pin_oled_sdl = 15;
 const int pin_oled_rst = 16;
 
+#if defined(NL_NO_DISPLAY)
+// A board with no OLED (the ESP32-S3 Super Mini): the status lines go
+// nowhere, and pins 4, 15 and 16 are left alone.
+struct NoDisplay {
+  void init() {}
+  void clear() {}
+  void drawString(int16_t, int16_t, const String &) {}
+  void display() {}
+};
+NoDisplay display;
+#else
 SSD1306Wire display(oled_address, pin_oled_sda, pin_oled_sdl);
+#endif
 Preferences preferences;
 String ap_ssid;
 
@@ -437,6 +451,9 @@ Command * get_command_by_name(const char * command_name) {
 }
 
 void init_display() {
+#if defined(NL_NO_DISPLAY)
+  return;
+#endif
   // prepare oled display
   pinMode(pin_oled_rst, OUTPUT);
   digitalWrite(pin_oled_rst, LOW);

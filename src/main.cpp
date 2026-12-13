@@ -12,7 +12,9 @@
 #include <array>
 
 //#include "OLEDDisplay.h"
+#if !defined(NL_NO_DISPLAY)
 #include "SSD1306Wire.h"
+#endif
 
 #include "time.h"
 
